@@ -53,7 +53,7 @@ Calibración con la tarde del 08/12/2026 (15 a 21 UTC, 186 imágenes, 441 puntos
 
 **Afectación DACC:** en cada ciclo se lee `HHMMSS_afectacion.json`, la estimación de la DACC de los distritos con granizo en ese momento. Al suscribirse se guarda el departamento y el distrito de la ubicación (Nominatim; las suscripciones viejas se completan de a una por ciclo). Si la DACC marca granizo en el distrito de la ubicación, el nivel sube (a 2 si el radar ya marcaba tormenta en la zona, si no a 1) y la alerta lo dice. Si solo coincide el departamento, se agrega como dato.
 
-**Archivo para calibrar:** una vez por hora, `/api/check` guarda en Redis cada día operativo cerrado (11 a 10:59 UTC): `granizo:archivo:afectacion` (resumen de distritos) y `granizo:archivo:manga` (mangas de granizo y reflectividad en PNG, base64). El servidor de la DACC solo conserva unos 4 días. `/api/salud` muestra `dias_archivados`.
+**Archivo para calibrar:** una vez por hora, `/api/check` guarda en Redis cada día operativo cerrado (11 a 10:59 UTC): `granizo:archivo:afectacion` (resumen de distritos) y `granizo:archivo:manga` (manga de granizo en PNG, base64; la de reflectividad no, porque pesa ~10 veces más). Se conservan los últimos 60 días (`ARCHIVO_DIAS`): unos 12 KB por día, menos de 1 MB en total. El servidor de la DACC solo conserva unos 4 días. `/api/salud` muestra `dias_archivados`.
 
 **Historial:** con el código de baja, la página muestra los últimos 30 avisos de esa ubicación (`GET /api/suscripciones/<código>`).
 
@@ -95,6 +95,10 @@ El plan Hobby de Vercel solo permite crons una vez por día. Por eso el chequeo 
 4. En la app ntfy, suscribirse a ese tema. Llega un mensaje de confirmación con el **código de baja**.
 
 > El tema de ntfy funciona como contraseña: cualquiera que lo conozca puede leer los avisos. Por eso se genera al azar.
+
+## Límites del plan gratis de Upstash
+
+250 MB de datos y 500.000 comandos por mes. Cada ciclo de `/api/check` usa unos 8 comandos, más 1 por cada aviso enviado. Con el cron cada 2 minutos son ~175.000 por mes; cada 1 minuto, ~350.000. No conviene bajar de 1 minuto. El archivo rota a 60 días y ocupa menos de 1 MB.
 
 ## Seguridad
 

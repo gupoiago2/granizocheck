@@ -484,3 +484,10 @@ def test_archivo_solo_dias_cerrados(tmp_path, monkeypatch):
     assert aplicacion.archivar_dias_cerrados(db) == []                # no repite
     assert db.hget(aplicacion.ARCHIVO_AFECTACION, dias[0]).startswith("[")
     assert db.hget(aplicacion.ARCHIVO_MANGA, f"{dias[1]}_granizo_manga")
+    assert db.hget(aplicacion.ARCHIVO_MANGA, f"{dias[1]}_dbz_manga") is None      # la pesada no
+    # rotación: un día más viejo que ARCHIVO_DIAS se borra al archivar uno nuevo
+    db.hset(aplicacion.ARCHIVO_AFECTACION, "20200101", "[]")
+    monkeypatch.setattr(aplicacion, "ARCHIVO_DIAS", 60)
+    dias.insert(0, (actual - timedelta(days=3)).strftime("%Y%m%d"))
+    aplicacion.archivar_dias_cerrados(db)
+    assert "20200101" not in db.hkeys(aplicacion.ARCHIVO_AFECTACION)

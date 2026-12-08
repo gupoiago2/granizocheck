@@ -93,11 +93,11 @@ def lugar_admin(lat: float, lon: float) -> tuple[str | None, str | None]:
         return None, None
 
 
-def _completar_lugares(db, maximo: int = 1) -> None:
+def _completar_lugares(db, subs: dict, maximo: int = 1) -> None:
     """Suscripciones viejas sin departamento: se completan de a una por ciclo
     (Nominatim pide como mucho un pedido por segundo)."""
     hechos = 0
-    for sid, texto in db.hgetall(alm.CLAVE_SUSCRIPCIONES).items():
+    for sid, texto in subs.items():
         if hechos >= maximo:
             return
         s = json.loads(texto)
@@ -111,7 +111,11 @@ def _completar_lugares(db, maximo: int = 1) -> None:
 
 
 ARCHIVO_AFECTACION = "granizo:archivo:afectacion"   # hash AAAAMMDD -> JSON del día operativo
-ARCHIVO_MANGA = "granizo:archivo:manga"             # hash AAAAMMDD_capa -> PNG en base64
+ARCHIVO_MANGA = "granizo:archivo:manga"             # hash AAAAMMDD_granizo_manga -> PNG en base64
+# Plan gratis de Upstash: 250 MB y 500.000 comandos por mes. Cada día archivado pesa
+# ~12 KB (afectación + manga de granizo; la manga de reflectividad, ~130 KB, no se
+# guarda), así que 60 días son menos de 1 MB.
+ARCHIVO_DIAS = int(os.environ.get("ARCHIVO_DIAS", "60"))
 
 
 def archivar_dias_cerrados(db) -> list[str]:
@@ -127,11 +131,16 @@ def archivar_dias_cerrados(db) -> list[str]:
             continue
         r = requests.get(f"{mg.BASE_WEB}/{dia}/manga_afectacion_diaria.json", headers=UA, timeout=10)
         db.hset(ARCHIVO_AFECTACION, dia, r.text if r.ok else "null")
-        for capa in ("granizo_manga", "dbz_manga"):
-            m = requests.get(f"{mg.BASE_WEB}/{dia}/_{capa}.png", headers=UA, timeout=15)
-            if m.ok:
-                db.hset(ARCHIVO_MANGA, f"{dia}_{capa}", base64.b64encode(m.content).decode())
+        m = requests.get(f"{mg.BASE_WEB}/{dia}/_granizo_manga.png", headers=UA, timeout=15)
+        if m.ok and len(m.content) < 200_000:
+            db.hset(ARCHIVO_MANGA, f"{dia}_granizo_manga", base64.b64encode(m.content).decode())
         nuevos.append(dia)
+    if nuevos:   # rotación: solo los últimos ARCHIVO_DIAS días
+        limite = (ahora - timedelta(days=ARCHIVO_DIAS)).strftime("%Y%m%d")
+        for hash_ in (ARCHIVO_AFECTACION, ARCHIVO_MANGA):
+            for campo in db.hkeys(hash_):
+                if campo[:8] < limite:
+                    db.hdel(hash_, campo)
     return nuevos
 
 
@@ -166,9 +175,9 @@ def _demasiados():
     return jsonify(error="Demasiados intentos desde tu conexión. Probá de nuevo en una hora."), 429
 
 
-def _vigias(db) -> list[mg.Vigia]:
+def _vigias(subs: dict) -> list[mg.Vigia]:
     vigias = []
-    for sid, texto in db.hgetall(alm.CLAVE_SUSCRIPCIONES).items():
+    for sid, texto in subs.items():
         try:
             s = json.loads(texto)
             vigias.append(mg.Vigia(nombre=s["nombre"], lat=float(s["lat"]), lon=float(s["lon"]),
@@ -312,11 +321,12 @@ def check():
                     log.info("Archivados días operativos: %s", ", ".join(dias))
             except Exception as e:
                 log.warning("No pude archivar la afectación: %s", type(e).__name__)
+        subs = db.hgetall(alm.CLAVE_SUSCRIPCIONES)
         try:
-            _completar_lugares(db)
+            _completar_lugares(db, subs)
         except Exception as e:
             log.warning("No pude completar lugares: %s", type(e).__name__)
-        vigias = _vigias(db)
+        vigias = _vigias(subs)
         if not vigias:
             publico = {"momento": datetime.now(timezone.utc).isoformat(), "suscripciones": 0,
                        "omitido": "No hay suscripciones"}

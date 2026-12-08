@@ -64,6 +64,9 @@ class RedisREST:
         plano = self._cmd("HGETALL", clave) or []
         return dict(zip(plano[0::2], plano[1::2]))
 
+    def hkeys(self, clave) -> list:
+        return self._cmd("HKEYS", clave) or []
+
     def incr(self, clave, segundos: int) -> int:
         """Incrementa un contador; la primera vez le pone vencimiento."""
         n = int(self._cmd("INCR", clave))
@@ -127,6 +130,9 @@ class ArchivoLocal:
 
     def hgetall(self, clave) -> dict:
         return self._leer().get(clave, {})
+
+    def hkeys(self, clave) -> list:
+        return list(self._leer().get(clave, {}))
 
     def incr(self, clave, segundos: int) -> int:
         with self._lock:
