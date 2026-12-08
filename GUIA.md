@@ -96,6 +96,17 @@ El plan Hobby de Vercel solo permite crons una vez por día. Por eso el chequeo 
 
 > El tema de ntfy funciona como contraseña: cualquiera que lo conozca puede leer los avisos. Por eso se genera al azar.
 
+## Web Push (notificaciones del navegador)
+
+Alternativa a ntfy sin instalar nada. La persona elige en la página: notificaciones de este dispositivo, app ntfy o ambas.
+- `webpush.py` cifra (RFC 8291, aes128gcm) y firma con VAPID (RFC 8292) usando solo `cryptography`; pywebpush no se usa porque su dependencia http-ece no compila en todos lados.
+- Variables en Vercel: `VAPID_PRIVATE_KEY` (sensible), `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`. Para rotarlas: `python -c "import webpush; print(webpush.generar_claves())"`; las suscripciones push existentes dejan de funcionar y hay que volver a suscribirse.
+- `public/sw.js` muestra la notificación; `public/manifest.webmanifest` hace instalable la página.
+- Solo se envía a los servicios de push de los navegadores (Google, Mozilla, Apple, Microsoft).
+- Si el navegador revoca el permiso (404/410), se borra el push; si la suscripción no tenía ntfy, se borra entera.
+- **iPhone/iPad:** requiere iOS 16.4+ y abrir la página desde la pantalla de inicio. La página lo detecta y muestra los pasos (Compartir → Agregar a inicio).
+- No tiene tope diario como ntfy.sh. No saltea el modo No molestar.
+
 ## Límites del plan gratis de Upstash
 
 250 MB de datos y 500.000 comandos por mes. Cada ciclo de `/api/check` usa unos 8 comandos, más 1 por cada aviso enviado. Con el cron cada 2 minutos son ~175.000 por mes; cada 1 minuto, ~350.000. No conviene bajar de 1 minuto. El archivo rota a 60 días y ocupa menos de 1 MB.

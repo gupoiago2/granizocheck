@@ -2,7 +2,8 @@
 
   GET  /                          mapa para elegir la ubicación y suscribirse
   GET  /api/radar                 última imagen del radar y su georreferencia
-  POST /api/suscripciones         alta: {nombre, lat, lon}; el servidor crea el tema de ntfy
+  POST /api/suscripciones         alta: {nombre, lat, lon, ntfy?, push?}; el servidor crea el tema de ntfy
+  GET  /api/push/clave            clave pública VAPID para Web Push
   GET  /api/suscripciones/<id>    lugar e historial de avisos de esa suscripción
   DELETE /api/suscripciones/<id>  baja (el id es secreto, se entrega en el alta)
   GET|POST /api/check             un ciclo del monitor; lo llama el cron externo
@@ -30,6 +31,7 @@ import requests
 from flask import Flask, jsonify, request, send_from_directory
 
 import almacenamiento as alm
+import webpush
 import monitor_granizo as mg
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -57,6 +59,7 @@ CSP = "; ".join([
     "style-src 'self' 'unsafe-inline' https://unpkg.com",
     "img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com https://www2.contingencias.mendoza.gov.ar",
     "connect-src 'self' https://nominatim.openstreetmap.org",
+    "worker-src 'self'", "manifest-src 'self'",
     "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 ])
 
@@ -175,6 +178,18 @@ def _demasiados():
     return jsonify(error="Demasiados intentos desde tu conexión. Probá de nuevo en una hora."), 429
 
 
+def _quitar_push(db, subs: dict, v) -> None:
+    """El navegador revocó el permiso: se borra el push; si no queda ningún canal, la suscripción."""
+    for sid, texto in subs.items():
+        s = json.loads(texto)
+        if s.get("push") and s.get("push") == v.push:
+            s.pop("push")
+            if s.get("usar_ntfy", True):
+                db.hset(alm.CLAVE_SUSCRIPCIONES, sid, json.dumps(s))
+            else:
+                db.hdel(alm.CLAVE_SUSCRIPCIONES, sid)
+
+
 def _vigias(subs: dict) -> list[mg.Vigia]:
     vigias = []
     for sid, texto in subs.items():
@@ -182,7 +197,8 @@ def _vigias(subs: dict) -> list[mg.Vigia]:
             s = json.loads(texto)
             vigias.append(mg.Vigia(nombre=s["nombre"], lat=float(s["lat"]), lon=float(s["lon"]),
                                    ntfy_topic=s["ntfy_topic"], departamento=s.get("departamento"),
-                                   distrito=s.get("distrito")))
+                                   distrito=s.get("distrito"), push=s.get("push"),
+                                   usar_ntfy=s.get("usar_ntfy", True)))
         except Exception:
             log.warning("Suscripción %s ilegible; se saltea", sid)
     return vigias
@@ -253,20 +269,44 @@ def suscribir():
         return jsonify(error="Hoy no se aceptan más altas para no agotar el cupo de avisos. Probá mañana."), 503
     # El tema lo genera el servidor: 128 bits al azar, imposible de adivinar.
     # Cualquiera que conozca un tema de ntfy.sh puede leerlo y publicar en él.
+    # Canales: Web Push de este navegador, app ntfy, o ambos
+    push = d.get("push")
+    if push is not None and not webpush.suscripcion_valida(push):
+        return jsonify(error="La suscripción de notificaciones del navegador no es válida."), 400
+    if push is not None and not webpush.configurado():
+        return jsonify(error="Las notificaciones del navegador todavía no están activadas en el servidor."), 503
+    usar_ntfy = bool(d.get("ntfy", push is None))
+    if not usar_ntfy and push is None:
+        return jsonify(error="Elegí al menos un canal: notificaciones del navegador o app ntfy."), 400
     topic = "granizo-" + secrets.token_hex(16)
     sid = secrets.token_urlsafe(18)
     dep, dis = lugar_admin(lat, lon)
     registro = {"nombre": nombre, "lat": round(lat, 5), "lon": round(lon, 5), "ntfy_topic": topic,
-                "alta": datetime.now(timezone.utc).isoformat()}
+                "usar_ntfy": usar_ntfy, "alta": datetime.now(timezone.utc).isoformat()}
+    if push is not None:
+        registro["push"] = {"endpoint": push["endpoint"],
+                            "keys": {"p256dh": push["keys"]["p256dh"], "auth": push["keys"]["auth"]}}
     if dep:
         registro.update(departamento=dep, distrito=dis)
     db.hset(alm.CLAVE_SUSCRIPCIONES, sid, json.dumps(registro))
     v = mg.Vigia(nombre, lat, lon, ntfy_topic=topic)
-    enviado = mg.enviar_ntfy(topic, "✅ Suscripción al monitor de granizo",
-                             f"Vas a recibir alertas para {nombre}. Para darte de baja guardá este código: {sid}",
-                             None, 3, "white_check_mark")
-    log.info("Alta %s (%s)", sid[:4], v.clave)
-    return jsonify(id=sid, ntfy_topic=topic, confirmacion_enviada=enviado), 201
+    enviado_ntfy = enviado_push = False
+    if usar_ntfy:
+        enviado_ntfy = mg.enviar_ntfy(topic, "✅ Suscripción al monitor de granizo",
+                                      f"Vas a recibir alertas para {nombre}. Para darte de baja guardá este código: {sid}",
+                                      None, 3, "white_check_mark")
+    if push is not None:
+        enviado_push = mg.enviar_push(mg.Vigia(nombre, lat, lon, push=registro["push"]),
+                                      "✅ Avisos activados", f"Vas a recibir alertas de granizo para {nombre}.", 3)
+    log.info("Alta %s (%s) ntfy=%s push=%s", sid[:4], v.clave, usar_ntfy, push is not None)
+    return jsonify(id=sid, ntfy_topic=topic if usar_ntfy else None, usar_ntfy=usar_ntfy,
+                   push=push is not None, confirmacion_enviada=enviado_ntfy or enviado_push,
+                   push_confirmado=enviado_push), 201
+
+
+@app.get("/api/push/clave")
+def clave_push():
+    return jsonify(disponible=webpush.configurado(), publica=os.environ.get("VAPID_PUBLIC_KEY"))
 
 
 @app.get("/api/suscripciones/<sid>")
@@ -327,6 +367,7 @@ def check():
         except Exception as e:
             log.warning("No pude completar lugares: %s", type(e).__name__)
         vigias = _vigias(subs)
+        mg.AL_VENCER_PUSH = lambda v: _quitar_push(db, subs, v)
         if not vigias:
             publico = {"momento": datetime.now(timezone.utc).isoformat(), "suscripciones": 0,
                        "omitido": "No hay suscripciones"}

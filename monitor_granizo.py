@@ -184,6 +184,8 @@ class Vigia:
     telegram_chat_id: str | None = None
     departamento: str | None = None     # para cruzar con la afectación de la DACC
     distrito: str | None = None
+    push: dict | None = None            # suscripción Web Push del navegador
+    usar_ntfy: bool = True
 
     @property
     def clave(self) -> str:
@@ -761,6 +763,8 @@ def canales(v: Vigia | None) -> tuple[list[str], str | None]:
         chats = str(v.telegram_chat_id)
     if v and v.ntfy_topic:
         topic = v.ntfy_topic
+    if v and not v.usar_ntfy:
+        topic = None
     return [c.strip() for c in chats.split(",") if c.strip()], topic
 
 
@@ -771,9 +775,36 @@ def notificar(v: Vigia | None, titulo, cuerpo, png, prioridad, etiquetas, sin_en
     chats, topic = canales(v)
     a = enviar_telegram(chats, titulo, cuerpo, png)
     b = enviar_ntfy(topic, titulo, cuerpo, png, prioridad, etiquetas)
-    if not (a or b):
-        log.warning("No hay canal configurado o todos fallaron (TELEGRAM_* / NTFY_TOPIC)")
-    return a or b
+    c = enviar_push(v, titulo, cuerpo, prioridad)
+    if not (a or b or c):
+        log.warning("No hay canal configurado o todos fallaron (TELEGRAM_* / NTFY_TOPIC / Web Push)")
+    return a or b or c
+
+
+# Gancho: la app web borra la suscripción push cuando el navegador la revoca
+AL_VENCER_PUSH = None
+
+
+def enviar_push(v: Vigia | None, titulo, cuerpo, prioridad: int) -> bool:
+    if not v or not v.push:
+        return False
+    import webpush
+    url = os.environ.get("APP_URL", "https://granizocheck.vercel.app")
+    datos = {"title": titulo, "body": cuerpo, "url": url, "tag": f"granizo-{v.clave}",
+             "urgente": prioridad >= 5}
+    try:
+        return webpush.enviar(v.push, datos, urgente=prioridad >= 4)
+    except webpush.SuscripcionVencida:
+        log.info("Suscripción push vencida (%s)", v.clave)
+        if AL_VENCER_PUSH:
+            try:
+                AL_VENCER_PUSH(v)
+            except Exception:
+                pass
+        return False
+    except Exception as e:
+        log.error("Web Push falló: %s", type(e).__name__)
+        return False
 
 
 # ---------------------------------------------------------------------------

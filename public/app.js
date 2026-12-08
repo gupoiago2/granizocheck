@@ -153,30 +153,99 @@ $("btnGps").onclick = () => {
     { enableHighAccuracy: true, timeout: 10000 });
 };
 
+// --- Canales: Web Push del navegador y/o app ntfy ------------------------------
+const UA = navigator.userAgent;
+const esIOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const instalada = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const pushSoportado = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const versionIOS = (() => { const m = UA.match(/OS (\d+)_(\d+)/); return m ? +m[1] + +m[2] / 100 : null; })();
+let clavePush = null;
+
+function base64AUint8(b64) {
+  const s = atob((b64 + "=".repeat((4 - b64.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(s, c => c.charCodeAt(0));
+}
+
+async function prepararCanales() {
+  let disponible = false;
+  try { const k = await (await fetch("/api/push/clave")).json(); disponible = k.disponible; clavePush = k.publica; } catch (e) {}
+  const push = $("canalPush"), ntfy = $("canalNtfy"), nota = $("notaPush"), guia = $("guiaIos");
+  const usable = disponible && pushSoportado && (!esIOS || instalada);
+  push.checked = usable; push.disabled = !usable; ntfy.checked = !usable;
+  if (pushSoportado && !esIOS) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if (esIOS && instalada && pushSoportado) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if (!disponible) { nota.textContent = "Todavía no disponible en el servidor. Usá la app ntfy."; return; }
+  if (esIOS && versionIOS && versionIOS < 16.04) {
+    nota.textContent = `Tu ${/iPad/.test(UA) ? "iPad" : "iPhone"} tiene iOS ${Math.floor(versionIOS)}: las notificaciones web necesitan iOS 16.4 o posterior. Usá la app ntfy o actualizá el sistema.`;
+    return;
+  }
+  if (esIOS && !instalada) {
+    nota.textContent = "En iPhone primero hay que agregar la página a la pantalla de inicio.";
+    guia.hidden = false;
+    guia.replaceChildren(el("b", "Para recibir avisos en el iPhone sin instalar apps:"),
+      el("ol", "", {}));
+    const ol = guia.querySelector("ol");
+    ol.style.margin = "6px 0 0"; ol.style.paddingLeft = "20px";
+    ["Tocá Compartir (el cuadrado con la flecha hacia arriba) en la barra de Safari.",
+     "Elegí \"Agregar a inicio\" y confirmá.",
+     "Abrí \"Granizo MZA\" desde el ícono nuevo, elegí tu lugar y tocá Suscribirme.",
+     "Aceptá el permiso de notificaciones cuando lo pida."].forEach(t => ol.appendChild(el("li", t)));
+    guia.appendChild(el("small", "Necesita iOS 16.4 o posterior. Si preferís no agregarla, usá la app ntfy."));
+    return;
+  }
+  if (!pushSoportado) { nota.textContent = "Este navegador no permite notificaciones web. Usá la app ntfy."; return; }
+  if (Notification.permission === "denied") {
+    push.checked = false; ntfy.checked = true;
+    nota.textContent = "Bloqueaste las notificaciones de este sitio. Habilitalas en la configuración del navegador o usá ntfy.";
+  } else {
+    nota.textContent = "Sin instalar nada. Vas a tener que aceptar el permiso.";
+  }
+}
+
+async function suscripcionPush() {
+  const permiso = await Notification.requestPermission();
+  if (permiso !== "granted") throw new Error("No se dio permiso para notificaciones. Podés usar la app ntfy.");
+  const reg = await navigator.serviceWorker.register("/sw.js");
+  await navigator.serviceWorker.ready;
+  const existente = await reg.pushManager.getSubscription();
+  const sub = existente || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64AUint8(clavePush) });
+  return sub.toJSON();
+}
+
 $("btnSuscribir").onclick = async () => {
-  const cuerpo = { ...punto, nombre: $("nombre").value.trim() || "Mi ubicación" };
-  $("btnSuscribir").disabled = true; $("msg").className = "msg"; $("msg").textContent = "Guardando…";
+  const quierePush = $("canalPush").checked, quiereNtfy = $("canalNtfy").checked;
+  const m = $("msg");
+  if (!quierePush && !quiereNtfy) { m.className = "msg error"; m.textContent = "Elegí al menos una forma de recibir los avisos."; return; }
+  const cuerpo = { ...punto, nombre: $("nombre").value.trim() || "Mi ubicación", ntfy: quiereNtfy };
+  $("btnSuscribir").disabled = true; m.className = "msg"; m.textContent = quierePush ? "Pidiendo permiso…" : "Guardando…";
   try {
+    if (quierePush) { cuerpo.push = await suscripcionPush(); m.textContent = "Guardando…"; }
     const r = await fetch("/api/suscripciones", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "No se pudo guardar.");
-    const m = $("msg"); m.className = "msg ok"; m.textContent = "";
-    m.append("Listo. En la app ntfy tocá + y suscribite a este tema privado: ", el("code", d.ntfy_topic),
-      " (o abrí ", el("a", "ntfy.sh/" + d.ntfy_topic,
-        { href: "https://ntfy.sh/" + encodeURIComponent(d.ntfy_topic), target: "_blank", rel: "noopener noreferrer" }),
-      ").");
-    m.append(el("br"), "Guardá tu código: ", el("code", d.id),
-      ". Sirve para ver el historial y darte de baja. No compartas el tema: quien lo tenga puede leer tus avisos.");
-    const paso = el("div", "Paso siguiente: abrí ntfy, tocá + y pegá el tema. ", { className: "paso" });
-    const copiar = el("button", "Copiar tema", { className: "sec", type: "button" });
-    copiar.onclick = async () => {
-      try { await navigator.clipboard.writeText(d.ntfy_topic); copiar.textContent = "Copiado ✓"; }
-      catch (e) { copiar.textContent = "Copialo a mano"; }
-    };
-    paso.appendChild(copiar); m.appendChild(paso);
+    m.className = "msg ok"; m.textContent = "";
+    if (d.push) m.append(d.push_confirmado ? "Listo: te mandamos una notificación de prueba a este dispositivo. " :
+                         "Listo: los avisos van a llegar a este dispositivo. ");
+    if (d.ntfy_topic) {
+      m.append("En la app ntfy suscribite a este tema privado: ", el("code", d.ntfy_topic), " (o abrí ",
+        el("a", "ntfy.sh/" + d.ntfy_topic, { href: "https://ntfy.sh/" + encodeURIComponent(d.ntfy_topic), target: "_blank", rel: "noopener noreferrer" }),
+        ").");
+    }
+    m.append(el("br"), "Guardá tu código: ", el("code", d.id), ". Sirve para ver el historial y darte de baja." +
+      (d.ntfy_topic ? " No compartas el tema: quien lo tenga puede leer tus avisos." : ""));
+    if (d.ntfy_topic) {
+      const paso = el("div", "Paso siguiente: abrí ntfy, tocá + y pegá el tema. ", { className: "paso" });
+      const copiar = el("button", "Copiar tema", { className: "sec", type: "button" });
+      copiar.onclick = async () => {
+        try { await navigator.clipboard.writeText(d.ntfy_topic); copiar.textContent = "Copiado ✓"; }
+        catch (e) { copiar.textContent = "Copialo a mano"; }
+      };
+      paso.appendChild(copiar); m.appendChild(paso);
+    }
     $("codigoBaja").value = d.id;
-  } catch (e) { $("msg").className = "msg error"; $("msg").textContent = e.message; $("btnSuscribir").disabled = false; }
+  } catch (e) { m.className = "msg error"; m.textContent = e.message; $("btnSuscribir").disabled = false; }
 };
+prepararCanales();
 
 const TIPOS = {
   alerta: (h) => h.nivel === 2 ? "🔴 Alerta crítica de granizo" : "🟠 Alerta preventiva de tormenta",

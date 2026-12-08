@@ -491,3 +491,93 @@ def test_archivo_solo_dias_cerrados(tmp_path, monkeypatch):
     dias.insert(0, (actual - timedelta(days=3)).strftime("%Y%m%d"))
     aplicacion.archivar_dias_cerrados(db)
     assert "20200101" not in db.hkeys(aplicacion.ARCHIVO_AFECTACION)
+
+
+# --- Web Push -----------------------------------------------------------------
+def _ua_claves():
+    from cryptography.hazmat.primitives.asymmetric import ec
+    import webpush
+    priv = ec.generate_private_key(ec.SECP256R1())
+    pub = webpush._publica_cruda(priv.public_key())
+    auth = bytes(range(16))
+    return priv, {"endpoint": "https://fcm.googleapis.com/fcm/send/abc",
+                  "keys": {"p256dh": webpush.b64u(pub), "auth": webpush.b64u(auth)}}
+
+
+def _descifrar(cuerpo: bytes, priv, sub) -> bytes:
+    """Lado navegador de RFC 8291, para verificar el cifrado."""
+    import struct
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    import webpush
+    salt, (rs, idlen) = cuerpo[:16], struct.unpack("!IB", cuerpo[16:21])
+    as_pub = cuerpo[21:21 + idlen]
+    ecdh = priv.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), as_pub))
+    ua_pub = webpush.desde_b64u(sub["keys"]["p256dh"])
+    ikm = webpush._hkdf(webpush.desde_b64u(sub["keys"]["auth"]), ecdh, b"WebPush: info\x00" + ua_pub + as_pub, 32)
+    cek = webpush._hkdf(salt, ikm, b"Content-Encoding: aes128gcm\x00", 16)
+    nonce = webpush._hkdf(salt, ikm, b"Content-Encoding: nonce\x00", 12)
+    plano = AESGCM(cek).decrypt(nonce, cuerpo[21 + idlen:], None)
+    assert plano.endswith(b"\x02")
+    return plano[:-1]
+
+
+def test_webpush_cifra_y_firma(monkeypatch):
+    import webpush
+    priv, sub = _ua_claves()
+    privada, publica = webpush.generar_claves()
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", privada)
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", publica)
+    enviados = {}
+
+    class R:
+        status_code = 201
+
+    def falso_post(url, data=None, headers=None, timeout=None):
+        enviados.update(url=url, data=data, headers=headers)
+        return R()
+    monkeypatch.setattr(webpush.requests, "post", falso_post)
+    assert webpush.enviar(sub, {"title": "Hola ñandú"}, urgente=True)
+    assert json.loads(_descifrar(enviados["data"], priv, sub))["title"] == "Hola ñandú"
+    h = enviados["headers"]
+    assert h["Content-Encoding"] == "aes128gcm" and h["Urgency"] == "high"
+    # Firma VAPID verificable con la clave pública
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+    jwt = h["Authorization"].split("t=")[1].split(",")[0]
+    cab, cuerpo, firma = jwt.split(".")
+    assert json.loads(webpush.desde_b64u(cuerpo))["aud"] == "https://fcm.googleapis.com"
+    raw = webpush.desde_b64u(firma)
+    pub = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), webpush.desde_b64u(publica))
+    pub.verify(encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")),
+               f"{cab}.{cuerpo}".encode(), ec.ECDSA(hashes.SHA256()))
+
+
+def test_webpush_rechaza_destinos_raros():
+    import webpush
+    _, sub = _ua_claves()
+    assert webpush.suscripcion_valida(sub)
+    for mala in ("http://fcm.googleapis.com/x", "https://169.254.169.254/x", "https://fcm.googleapis.com.evil.com/x"):
+        assert not webpush.suscripcion_valida({**sub, "endpoint": mala})
+
+
+def test_alta_solo_push_y_vencida(cliente, monkeypatch):
+    import webpush
+    import app as aplicacion
+    _, sub = _ua_claves()
+    privada, publica = webpush.generar_claves()
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", privada)
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", publica)
+    monkeypatch.setattr(mg, "enviar_push", lambda *a, **k: True)
+    r = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "ntfy": False, "push": sub})
+    assert r.status_code == 201 and r.get_json()["ntfy_topic"] is None and r.get_json()["push"]
+    assert cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "ntfy": False}).status_code == 400
+    # El navegador revoca: se borra la suscripción que solo tenía push
+    db = aplicacion._db()
+    subs = db.hgetall("granizo:suscripciones")
+    v = aplicacion._vigias(subs)[0]
+    assert v.push and not v.usar_ntfy
+    aplicacion._quitar_push(db, subs, v)
+    assert db.hlen("granizo:suscripciones") == 0
+    assert cliente.get("/api/push/clave").get_json()["publica"] == publica
