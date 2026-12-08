@@ -78,7 +78,7 @@ function mostrarSello() {
   sello = L.control({ position: "topright" });
   sello.onAdd = () => {
     const d = document.createElement("div"); d.className = "sello";
-    d.textContent = "🕘 Historial de hoy, no es en vivo"; return d;
+    d.textContent = "🕘 Historial de hoy"; return d;
   };
   sello.addTo(mapa);
 }
@@ -90,7 +90,7 @@ function pintarZonas() {
   est.classList.toggle("historico", tipoCapa === "dia");
   mostrarSello();
   if (tipoCapa === "dia") {
-    est.textContent = `No es en vivo: es el historial de hoy, ${rangoDia()}. Muestra todas las zonas que tuvieron probabilidad de granizo en ese lapso, aunque la tormenta ya haya pasado. Para ver lo que pasa ahora, elegí Prob. granizo.`;
+    est.textContent = `Historial de hoy ${rangoDia()}. Muestra todas las zonas que tuvieron probabilidad de granizo en ese lapso, aunque la tormenta ya haya pasado. Para ver lo que pasa ahora, elegí Prob. granizo.`;
     return;
   }
   if (tipoCapa !== "granizo") return;
