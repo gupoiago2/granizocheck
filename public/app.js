@@ -44,8 +44,8 @@ function mostrarHora() {
 
 function pintarCapa() {
   const url = tipoCapa === "dbz" ? cfg.dbz : cfg.granizo;
-  $("capaDbz").style.fontWeight = tipoCapa === "dbz" ? 800 : 500;
-  $("capaGranizo").style.fontWeight = tipoCapa === "granizo" ? 800 : 500;
+  $("capaDbz").setAttribute("aria-pressed", tipoCapa === "dbz");
+  $("capaGranizo").setAttribute("aria-pressed", tipoCapa === "granizo");
   if (!url) {
     if (capa) { mapa.removeLayer(capa); capa = null; }
     $("horaRadar").textContent = "El radar no está disponible en este momento."; return;
@@ -188,7 +188,7 @@ async function prepararCanales() {
     ol.style.margin = "6px 0 0"; ol.style.paddingLeft = "20px";
     ["Tocá Compartir (el cuadrado con la flecha hacia arriba) en la barra de Safari.",
      "Elegí \"Agregar a inicio\" y confirmá.",
-     "Abrí \"Granizo MZA\" desde el ícono nuevo, elegí tu lugar y tocá Suscribirme.",
+     "Abrí \"Granizo MZA\" desde el ícono nuevo, elegí tu lugar y tocá Activar avisos.",
      "Aceptá el permiso de notificaciones cuando lo pida."].forEach(t => ol.appendChild(el("li", t)));
     guia.appendChild(el("small", "Necesita iOS 16.4 o posterior. Si preferís no agregarla, usá la app ntfy."));
     return;

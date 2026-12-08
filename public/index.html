@@ -14,73 +14,130 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <style>
-  :root { --borde:#d6dae1; --texto:#1d2430; --suave:#5c6675; --acento:#1f5fd1; --error:#b42318; --ok:#127a3a; }
+  /* Estilo: fondos planos, un solo estilo de botón y de tarjeta, objetivos táctiles de 44 px,
+     una escala de títulos y sin violeta propio (el violeta queda solo para la escala del radar). */
+  :root {
+    --tinta:#17202a; --suave:#5a6472; --linea:#dde1e6; --fondo:#f3f4f1; --panel:#ffffff; --hueco:#eef0ee;
+    --acento:#1b55c4; --acento-osc:#13409a; --error:#b42318; --ok:#16723b; --aviso:#c2410c;
+    --r:10px; --alto:44px;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
   * { box-sizing:border-box; }
-  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--texto); background:#f5f6f8; }
-  .app { display:grid; grid-template-columns:minmax(300px,380px) 1fr; grid-template-rows:1fr auto;
-         grid-template-areas:"panel mapa" "pie mapa"; height:100vh; }
-  aside { grid-area:panel; min-height:0; padding:20px; overflow:auto; background:#fff; border-right:1px solid var(--borde); }
-  #mapa { grid-area:mapa; height:100%; }
-  .pie { grid-area:pie; margin:0; padding:10px 20px 12px; font-size:12px; color:var(--suave); background:#fff;
-         border-right:1px solid var(--borde); border-top:1px solid var(--borde); }
-  h1 { font-size:20px; margin:0 0 4px; }
-  h2 { font-size:15px; margin:22px 0 8px; }
-  p.sub { color:var(--suave); margin:0 0 16px; }
-  label { display:block; font-weight:600; margin:12px 0 4px; }
-  input { width:100%; padding:9px 10px; border:1px solid var(--borde); border-radius:8px; font:inherit; }
+  body { margin:0; font-size:15px; line-height:1.5; color:var(--tinta); background:var(--fondo);
+         -webkit-font-smoothing:antialiased; font-variant-numeric:tabular-nums; }
+  .app { display:grid; grid-template-columns:minmax(320px,400px) 1fr; grid-template-rows:1fr auto;
+         grid-template-areas:"panel mapa" "pie mapa"; height:100vh; height:100dvh; }
+  aside { grid-area:panel; min-height:0; padding:24px; overflow:auto; background:var(--panel); border-right:1px solid var(--linea); }
+  #mapa { grid-area:mapa; height:100%; background:var(--hueco); }
+  .pie { grid-area:pie; margin:0; padding:12px 24px 14px; font-size:12px; line-height:1.45; color:var(--suave);
+         background:var(--panel); border-right:1px solid var(--linea); border-top:1px solid var(--linea); }
+
+  h1 { font-size:22px; line-height:1.2; letter-spacing:-.01em; margin:0; }
+  h2 { font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--suave);
+       margin:0 0 10px; display:flex; align-items:center; }
+  section { padding:18px 0; border-top:1px solid var(--linea); }
+  section:first-of-type { border-top:0; padding-top:4px; }
+  p.sub { color:var(--suave); margin:8px 0 18px; }
+  .dato { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--tinta); }
+  .dato::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--ok); }
+
+  label { display:flex; align-items:center; font-weight:600; font-size:14px; margin:14px 0 6px; }
+  input { width:100%; min-height:var(--alto); padding:10px 12px; border:1px solid var(--linea); border-radius:var(--r);
+          font:inherit; color:inherit; background:#fff; transition:border-color .15s; }
+  input:focus { outline:none; border-color:var(--acento); box-shadow:0 0 0 3px rgba(27,85,196,.15); }
   .fila { display:flex; gap:8px; }
   .fila input { flex:1; }
-  button { padding:9px 14px; border:0; border-radius:8px; font:inherit; font-weight:600; cursor:pointer;
-           background:var(--acento); color:#fff; }
-  button.sec { background:#eef1f6; color:var(--texto); }
-  button:disabled { opacity:.5; cursor:default; }
+
+  button { min-height:var(--alto); padding:10px 16px; border:0; border-radius:var(--r); font:inherit; font-weight:600;
+           cursor:pointer; background:var(--acento); color:#fff; transition:transform .12s, background-color .15s; }
+  button:hover:not(:disabled) { background:var(--acento-osc); transform:translateY(-1px); }
+  button:active:not(:disabled) { transform:translateY(0) scale(.98); }
+  button:focus-visible { outline:3px solid rgba(27,85,196,.35); outline-offset:2px; }
+  button.sec { background:var(--hueco); color:var(--tinta); }
+  button.sec:hover:not(:disabled) { background:#e2e5e2; }
+  button:disabled { opacity:.45; cursor:default; }
+  button.primario { width:100%; margin-top:14px; }
+  button.link { min-height:auto; background:none; color:var(--acento); padding:6px 0; white-space:nowrap; flex:none; }
+  button.link:hover { background:none; text-decoration:underline; transform:none; }
+
+  .segmento { display:inline-flex; padding:3px; gap:3px; border-radius:var(--r); background:var(--hueco); }
+  .segmento button { min-height:36px; padding:6px 12px; background:transparent; color:var(--suave); font-size:14px; }
+  .segmento button[aria-pressed="true"] { background:#fff; color:var(--tinta); box-shadow:0 1px 2px rgba(0,0,0,.08); }
+  .segmento button:hover:not(:disabled) { background:#fff; transform:none; }
+
   #resultados { list-style:none; padding:0; margin:6px 0 0; }
-  #resultados li { padding:7px 8px; border-radius:6px; cursor:pointer; color:var(--suave); }
-  #resultados li:hover { background:#eef1f6; color:var(--texto); }
-  .ubic { margin-top:12px; padding:10px; border-radius:8px; background:#f5f6f8; color:var(--suave); font-size:14px; }
+  #resultados li { padding:10px; border-radius:8px; cursor:pointer; color:var(--suave); font-size:14px; }
+  #resultados li:hover { background:var(--hueco); color:var(--tinta); }
+  .ubic { margin-top:12px; padding:12px; border-radius:var(--r); background:var(--hueco); color:var(--suave); font-size:14px; }
   .msg { margin-top:12px; font-size:14px; }
+  .msg:empty { display:none; }
   .msg.error { color:var(--error); } .msg.ok { color:var(--ok); }
-  code { background:#eef1f6; padding:1px 5px; border-radius:4px; word-break:break-all; }
-  .leyenda { font-size:13px; color:var(--suave); margin-top:18px; }
-  .capas { display:flex; gap:6px; margin-top:8px; }
-  .titulo { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-  button.link { background:none; color:var(--acento); padding:4px 0; font-weight:600; }
-  button.info { display:inline-flex; align-items:center; justify-content:center; width:17px; height:17px; padding:0;
-                margin-left:4px; border:1.5px solid #9aa3b0; border-radius:50%; background:#fff; color:#5c6675;
-                font:italic 700 11px/1 Georgia,"Times New Roman",serif; vertical-align:-3px; cursor:help; }
-  button.info:hover, button.info:focus-visible { border-color:var(--acento); color:var(--acento); outline:none; }
-  #globo { position:fixed; z-index:2000; max-width:280px; background:#1d2430; color:#fff; font-size:13px; line-height:1.4;
-           padding:8px 10px; border-radius:8px; box-shadow:0 4px 14px rgba(0,0,0,.2); }
-  dialog { max-width:560px; width:calc(100% - 32px); border:0; border-radius:12px; padding:0; color:var(--texto); }
-  dialog::backdrop { background:rgba(20,24,32,.45); }
-  dialog .cuerpo { padding:20px 22px; max-height:80vh; overflow:auto; }
-  dialog h3 { font-size:15px; margin:18px 0 6px; }
+  code { background:var(--hueco); padding:1px 6px; border-radius:5px; word-break:break-all; font-size:13px; }
+  .leyenda { font-size:13px; color:var(--suave); }
+  .capas { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .titulo { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+
+  button.info { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; min-height:18px;
+                padding:0; margin-left:6px; border:1.5px solid #a3abb6; border-radius:50%; background:#fff; color:var(--suave);
+                font:italic 700 11px/1 Georgia,"Times New Roman",serif; text-transform:none; letter-spacing:0; cursor:help; }
+  button.info:hover:not(:disabled), button.info:focus-visible { border-color:var(--acento); color:var(--acento); background:#fff;
+                transform:none; outline:none; }
+  #globo { position:fixed; z-index:2000; max-width:280px; background:var(--tinta); color:#fff; font-size:13px; line-height:1.45;
+           padding:9px 11px; border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.18); }
+
+  dialog { max-width:560px; width:calc(100% - 32px); border:0; border-radius:14px; padding:0; color:var(--tinta); }
+  dialog::backdrop { background:rgba(23,32,42,.45); }
+  dialog .cuerpo { padding:22px 24px; max-height:82vh; overflow:auto; }
+  dialog h2 { font-size:20px; text-transform:none; letter-spacing:-.01em; color:var(--tinta); margin:0 0 8px; }
+  dialog h3 { font-size:15px; margin:20px 0 6px; }
   dialog p, dialog li { font-size:14px; }
-  dialog .cerrar { position:sticky; top:0; float:right; background:#eef1f6; color:var(--texto); }
+  dialog .cerrar { position:sticky; top:0; float:right; min-height:36px; padding:6px 12px; }
   .escala { display:flex; flex-wrap:wrap; gap:4px; font-size:12px; }
-  .escala span { padding:2px 6px; border-radius:4px; color:#111; }
-  label.opcion { font-weight:400; display:flex; align-items:center; gap:8px; margin:6px 0 0; }
-  label.opcion input { width:auto; }
-  .paso { margin-top:8px; padding:8px 10px; border-radius:8px; background:#eef8f1; color:var(--texto); }
-  .historial { list-style:none; padding:0; margin:8px 0 0; font-size:14px; }
-  .historial li { padding:6px 0; border-bottom:1px solid var(--borde); }
+  .escala span { padding:3px 7px; border-radius:5px; color:#111; }
+
+  label.opcion { font-weight:400; gap:10px; margin:4px 0 0; min-height:var(--alto); padding:0 12px; border:1px solid var(--linea);
+                 border-radius:var(--r); cursor:pointer; }
+  label.opcion:has(input:checked) { border-color:var(--acento); background:#f3f7ff; }
+  label.opcion:has(input:disabled) { opacity:.6; cursor:default; }
+  label.opcion input { width:18px; height:18px; min-height:0; margin:0; accent-color:var(--acento); }
+  .nota { font-size:13px; color:var(--suave); margin:4px 2px 8px; }
+  .nota:empty { display:none; }
+  .paso { margin-top:10px; padding:12px; border-radius:var(--r); background:#edf7f0; color:var(--tinta); font-size:14px; }
+  .paso button { margin-top:8px; }
+  .historial { list-style:none; padding:0; margin:10px 0 0; font-size:14px; }
+  .historial li { padding:9px 0; border-bottom:1px solid var(--linea); }
   .historial small { color:var(--suave); display:block; }
-  @media (max-width:760px) { .app { grid-template-columns:1fr; grid-template-rows:auto 60vh auto;
-      grid-template-areas:"panel" "mapa" "pie"; height:auto; }
-    aside { border-right:0; border-bottom:1px solid var(--borde); } #mapa { height:60vh; }
-    .pie { border-right:0; } }
+
+  @media (max-width:760px) {
+    .app { grid-template-columns:1fr; grid-template-rows:auto 62vh auto; grid-template-areas:"panel" "mapa" "pie"; height:auto; }
+    h1 { font-size:20px; }
+    aside { padding:20px 16px; border-right:0; border-bottom:1px solid var(--linea); }
+    #mapa { height:62vh; }
+    .pie { padding:12px 16px 16px; border-right:0; }
+  }
+  @media (max-width:420px) {
+    .fila { flex-wrap:wrap; }
+    .fila button { flex:1 1 100%; }
+  }
+  @media (prefers-reduced-motion:reduce) { * { transition:none !important; } button:hover, button:active { transform:none !important; } }
 </style>
 </head>
 <body>
 <div class="app">
   <aside>
-    <div class="titulo"><h1>Alerta de granizo</h1><button type="button" id="btnAyuda" class="link">¿Cómo funciona?</button></div>
-    <p class="sub">Elegí el lugar a vigilar dentro de Mendoza y recibí avisos de tormenta y granizo en este dispositivo o con la app ntfy.</p>
+    <section>
+    <div class="titulo"><h1>Alerta de granizo en Mendoza</h1><button type="button" id="btnAyuda" class="link">¿Cómo funciona?</button></div>
+    <p class="sub">Elegí tu casa, finca o campo y te avisamos cuando una tormenta fuerte o con granizo se acerca.
+      <br><span class="dato">Radar de la DACC, revisado cada 2 minutos</span></p>
+    </section>
 
-    <label for="buscar">Buscar dirección o localidad <button type="button" class="info" aria-label="Ayuda" data-ayuda="Escribí una calle, barrio o localidad de Mendoza y elegí un resultado. También podés tocar el mapa o usar tu ubicación actual. Solo se aceptan lugares dentro de Mendoza.">i</button></label>
+    <section>
+    <h2>1 · Tu lugar</h2>
+
+    <label for="buscar" style="margin-top:0">Buscar dirección o localidad <button type="button" class="info" aria-label="Ayuda" data-ayuda="Escribí una calle, barrio o localidad de Mendoza y elegí un resultado. También podés tocar el mapa o usar tu ubicación actual. Solo se aceptan lugares dentro de Mendoza.">i</button></label>
     <div class="fila">
       <input id="buscar" placeholder="Ej.: San Martín 1200, Luján de Cuyo" autocomplete="off">
-      <button id="btnBuscar" class="sec">Buscar</button>
+      <button id="btnBuscar" class="sec">Buscar lugar</button>
     </div>
     <ul id="resultados"></ul>
     <div class="fila" style="margin-top:8px"><button id="btnGps" class="sec">📍 Usar mi ubicación</button></div>
@@ -89,28 +146,39 @@
     <label for="nombre">Nombre del lugar <button type="button" class="info" aria-label="Ayuda" data-ayuda="Un nombre corto para reconocer el aviso, por ejemplo Casa o Finca norte. Aparece en el título de cada notificación.">i</button></label>
     <input id="nombre" maxlength="40" placeholder="Ej.: Casa, Finca, Viñedo norte">
 
-    <label>¿Cómo querés recibir los avisos? <button type="button" class="info" aria-label="Ayuda" data-ayuda="Notificaciones del navegador: llegan a este dispositivo sin instalar nada. App ntfy: más insistente (puede sonar aunque el celular esté en silencio si lo configurás) y sirve en cualquier celular. Podés elegir las dos.">i</button></label>
+    </section>
+
+    <section>
+    <h2>2 · Cómo avisarte <button type="button" class="info" aria-label="Ayuda" data-ayuda="Notificaciones del navegador: llegan a este dispositivo sin instalar nada. App ntfy: más insistente (puede sonar aunque el celular esté en silencio si lo configurás) y sirve en cualquier celular. Podés elegir las dos.">i</button></h2>
     <label class="opcion"><input type="checkbox" id="canalPush"> Notificaciones en este dispositivo</label>
-    <div id="notaPush" class="leyenda" style="margin:2px 0 6px 24px"></div>
+    <div id="notaPush" class="nota"></div>
     <label class="opcion"><input type="checkbox" id="canalNtfy"> App ntfy (Android o iPhone)</label>
     <div id="guiaIos" class="paso" hidden></div>
 
-    <button id="btnSuscribir" disabled style="margin-top:8px;width:100%">Suscribirme</button>
+    <button id="btnSuscribir" class="primario" disabled>Activar avisos</button>
     <div class="msg" id="msg"></div>
 
+    </section>
+
+    <section>
     <h2>Mis avisos <button type="button" class="info" aria-label="Ayuda" data-ayuda="Con el código que te dimos al suscribirte podés ver los últimos avisos de tu ubicación o darte de baja. Guardalo: no se puede recuperar.">i</button></h2>
     <input id="codigoBaja" placeholder="Código que recibiste al suscribirte" autocomplete="off">
     <div class="fila" style="margin-top:8px">
       <button id="btnHistorial" class="sec">Ver historial</button>
-      <button id="btnBaja" class="sec">Darme de baja</button>
+      <button id="btnBaja" class="sec">Dar de baja</button>
     </div>
     <div class="msg" id="msgBaja"></div>
     <ul id="historial" class="historial"></ul>
 
+    </section>
+
+    <section>
+    <h2>Capa del radar</h2>
     <div class="leyenda">
-      <div class="capas"><button id="capaDbz" class="sec">Reflectividad</button><button id="capaGranizo" class="sec">Prob. granizo</button><button type="button" class="info" aria-label="Ayuda" data-ayuda="Reflectividad: intensidad de la lluvia; amarillo y naranja (48 dBZ o más) es tormenta fuerte, rojo (57 o más) puede traer granizo. Prob. granizo: estimación de la DACC, de verde (50 %) a rojo (90 % o más). La imagen se actualiza sola cada 2 minutos.">i</button></div>
+      <div class="capas"><div class="segmento" role="group" aria-label="Capa del radar"><button id="capaDbz" type="button" aria-pressed="true">Reflectividad</button><button id="capaGranizo" type="button" aria-pressed="false">Prob. granizo</button></div><button type="button" class="info" aria-label="Ayuda" data-ayuda="Reflectividad: intensidad de la lluvia; amarillo y naranja (48 dBZ o más) es tormenta fuerte, rojo (57 o más) puede traer granizo. Prob. granizo: estimación de la DACC, de verde (50 %) a rojo (90 % o más). La imagen se actualiza sola cada 2 minutos.">i</button></div>
       <p id="horaRadar"></p>
     </div>
+    </section>
   </aside>
   <div id="mapa"></div>
   <p class="pie">Datos del radar: Dirección de Agricultura y Contingencias Climáticas de Mendoza. Búsqueda: © OpenStreetMap / Nominatim.
@@ -124,17 +192,17 @@
 <dialog id="ayuda" aria-labelledby="ayudaTitulo">
   <div class="cuerpo">
     <button type="button" class="cerrar" id="cerrarAyuda">Cerrar</button>
-    <h2 id="ayudaTitulo" style="margin-top:0">Cómo funciona</h2>
+    <h2 id="ayudaTitulo">Cómo funciona</h2>
     <p>El monitor mira el radar de la Dirección de Agricultura y Contingencias Climáticas cada pocos minutos y te avisa al celular cuando se acerca una tormenta fuerte o con granizo al lugar que elegiste.</p>
     <h3>1. Elegí tu lugar</h3>
     <p>Buscalo por dirección, tocá el mapa o usá tu ubicación. El círculo es la zona cercana (15 km) y la cuña hacia el oeste y suroeste es de donde suelen venir las tormentas, por eso se vigila más lejos.</p>
     <h3>2. Activá los avisos</h3>
-    <p><b>Notificaciones del navegador</b> (lo más simple): dejá marcada esa opción, tocá <b>Suscribirme</b> y aceptá el permiso. En Android y en la computadora funciona directo.</p>
+    <p><b>Notificaciones del navegador</b> (lo más simple): dejá marcada esa opción, tocá <b>Activar avisos</b> y aceptá el permiso. En Android y en la computadora funciona directo.</p>
     <p><b>En iPhone o iPad</b> (iOS 16.4 o posterior): primero agregá esta página a la pantalla de inicio. En Safari tocá <b>Compartir</b> (el cuadrado con la flecha) → <b>Agregar a inicio</b>, abrí <b>Granizo MZA</b> desde el ícono nuevo y suscribite desde ahí.</p>
     <p><b>App ntfy</b> (opcional, más insistente):</p>
     <ol>
       <li>Instalá la app gratuita <b>ntfy</b>: <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener">Android</a> · <a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noopener">iPhone</a>.</li>
-      <li>Tocá <b>Suscribirme</b> acá. Te damos un tema privado y un código.</li>
+      <li>Tocá <b>Activar avisos</b> acá. Te damos un tema privado y un código.</li>
       <li>En ntfy tocá <b>+</b>, pegá el tema y listo. Te llega un mensaje de confirmación.</li>
     </ol>
     <h3>3. Qué avisos vas a recibir</h3>
