@@ -34,6 +34,23 @@
   code { background:#eef1f6; padding:1px 5px; border-radius:4px; word-break:break-all; }
   .leyenda { font-size:13px; color:var(--suave); margin-top:18px; }
   .capas { display:flex; gap:6px; margin-top:8px; }
+  .titulo { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  button.link { background:none; color:var(--acento); padding:4px 0; font-weight:600; }
+  button.info { background:none; color:var(--suave); padding:0 4px; font-size:14px; font-weight:400; vertical-align:middle; }
+  #globo { position:fixed; z-index:2000; max-width:280px; background:#1d2430; color:#fff; font-size:13px; line-height:1.4;
+           padding:8px 10px; border-radius:8px; box-shadow:0 4px 14px rgba(0,0,0,.2); }
+  #primeraVez { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:0 0 12px; padding:8px 10px;
+                border-radius:8px; background:#eef4ff; font-size:14px; }
+  #primeraVez button { padding:2px 6px; background:none; color:var(--suave); }
+  dialog { max-width:560px; width:calc(100% - 32px); border:0; border-radius:12px; padding:0; color:var(--texto); }
+  dialog::backdrop { background:rgba(20,24,32,.45); }
+  dialog .cuerpo { padding:20px 22px; max-height:80vh; overflow:auto; }
+  dialog h3 { font-size:15px; margin:18px 0 6px; }
+  dialog p, dialog li { font-size:14px; }
+  dialog .cerrar { position:sticky; top:0; float:right; background:#eef1f6; color:var(--texto); }
+  .escala { display:flex; flex-wrap:wrap; gap:4px; font-size:12px; }
+  .escala span { padding:2px 6px; border-radius:4px; color:#111; }
+  .paso { margin-top:8px; padding:8px 10px; border-radius:8px; background:#eef8f1; color:var(--texto); }
   .historial { list-style:none; padding:0; margin:8px 0 0; font-size:14px; }
   .historial li { padding:6px 0; border-bottom:1px solid var(--borde); }
   .historial small { color:var(--suave); display:block; }
@@ -44,10 +61,11 @@
 <body>
 <div class="app">
   <aside>
-    <h1>Alerta de granizo</h1>
+    <div class="titulo"><h1>Alerta de granizo</h1><button type="button" id="btnAyuda" class="link">¿Cómo funciona?</button></div>
+    <div id="primeraVez" hidden><span>¿Primera vez? <button type="button" id="abrirAyuda2" class="link" style="padding:0;color:var(--acento)">Mirá cómo funciona</button> (1 minuto).</span><button type="button" id="cerrarPrimeraVez" aria-label="No mostrar más">✕</button></div>
     <p class="sub">Elegí el lugar a vigilar dentro de Mendoza y recibí avisos en el celular con ntfy.</p>
 
-    <label for="buscar">Buscar dirección o localidad</label>
+    <label for="buscar">Buscar dirección o localidad <button type="button" class="info" aria-label="Ayuda" data-ayuda="Escribí una calle, barrio o localidad de Mendoza y elegí un resultado. También podés tocar el mapa o usar tu ubicación actual. Solo se aceptan lugares dentro de Mendoza.">ⓘ</button></label>
     <div class="fila">
       <input id="buscar" placeholder="Ej.: San Martín 1200, Luján de Cuyo" autocomplete="off">
       <button id="btnBuscar" class="sec">Buscar</button>
@@ -56,7 +74,7 @@
     <div class="fila" style="margin-top:8px"><button id="btnGps" class="sec">📍 Usar mi ubicación</button></div>
     <div class="ubic" id="ubic">También podés hacer clic en el mapa.</div>
 
-    <label for="nombre">Nombre del lugar</label>
+    <label for="nombre">Nombre del lugar <button type="button" class="info" aria-label="Ayuda" data-ayuda="Un nombre corto para reconocer el aviso, por ejemplo Casa o Finca norte. Aparece en el título de cada notificación.">ⓘ</button></label>
     <input id="nombre" maxlength="40" placeholder="Ej.: Casa, Finca, Viñedo norte">
 
     <p class="leyenda" style="margin-top:10px">Los avisos llegan por la app <b>ntfy</b> (Android o iOS).
@@ -65,7 +83,7 @@
     <button id="btnSuscribir" disabled style="margin-top:8px;width:100%">Suscribirme</button>
     <div class="msg" id="msg"></div>
 
-    <h2>Mis avisos</h2>
+    <h2>Mis avisos <button type="button" class="info" aria-label="Ayuda" data-ayuda="Con el código que te dimos al suscribirte podés ver los últimos avisos de tu ubicación o darte de baja. Guardalo: no se puede recuperar.">ⓘ</button></h2>
     <input id="codigoBaja" placeholder="Código que recibiste al suscribirte" autocomplete="off">
     <div class="fila" style="margin-top:8px">
       <button id="btnHistorial" class="sec">Ver historial</button>
@@ -75,7 +93,7 @@
     <ul id="historial" class="historial"></ul>
 
     <div class="leyenda">
-      <div class="capas"><button id="capaDbz" class="sec">Reflectividad</button><button id="capaGranizo" class="sec">Prob. granizo</button></div>
+      <div class="capas"><button id="capaDbz" class="sec">Reflectividad</button><button id="capaGranizo" class="sec">Prob. granizo</button><button type="button" class="info" aria-label="Ayuda" data-ayuda="Reflectividad: intensidad de la lluvia; amarillo y naranja (48 dBZ o más) es tormenta fuerte, rojo (57 o más) puede traer granizo. Prob. granizo: estimación de la DACC, de verde (50 %) a rojo (90 % o más). La imagen se actualiza sola cada 2 minutos.">ⓘ</button></div>
       <p id="horaRadar"></p>
       <p>Datos del radar: Dirección de Agricultura y Contingencias Climáticas de Mendoza. Búsqueda: © OpenStreetMap / Nominatim.
       Esto es una prueba de concepto: no reemplaza los avisos oficiales.</p>
@@ -87,5 +105,40 @@
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
         integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script src="/app.js" defer></script>
+<div id="globo" role="tooltip" hidden></div>
+<dialog id="ayuda" aria-labelledby="ayudaTitulo">
+  <div class="cuerpo">
+    <button type="button" class="cerrar" id="cerrarAyuda">Cerrar</button>
+    <h2 id="ayudaTitulo" style="margin-top:0">Cómo funciona</h2>
+    <p>El monitor mira el radar de la Dirección de Agricultura y Contingencias Climáticas cada pocos minutos y te avisa al celular cuando se acerca una tormenta fuerte o con granizo al lugar que elegiste.</p>
+    <h3>1. Elegí tu lugar</h3>
+    <p>Buscalo por dirección, tocá el mapa o usá tu ubicación. El círculo es la zona cercana (15 km) y la cuña hacia el oeste y suroeste es de donde suelen venir las tormentas, por eso se vigila más lejos.</p>
+    <h3>2. Activá los avisos en el celular</h3>
+    <ol>
+      <li>Instalá la app gratuita <b>ntfy</b>: <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener">Android</a> · <a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noopener">iPhone</a>.</li>
+      <li>Tocá <b>Suscribirme</b> acá. Te damos un tema privado y un código.</li>
+      <li>En ntfy tocá <b>+</b>, pegá el tema y listo. Te llega un mensaje de confirmación.</li>
+    </ol>
+    <h3>3. Qué avisos vas a recibir</h3>
+    <ul>
+      <li>⏱️ <b>Tormenta en camino</b>: una tormenta fuerte se mueve hacia tu lugar; incluye la hora estimada de llegada.</li>
+      <li>🟠 <b>Alerta preventiva</b>: tormenta fuerte en tu zona o acercándose.</li>
+      <li>🔴 <b>Alerta crítica de granizo</b>: núcleo con posible granizo a menos de 15 km.</li>
+      <li>🟢 <b>Fin de alerta</b>: 45 minutos sin núcleos fuertes.</li>
+    </ul>
+    <p>No se repite el mismo aviso: solo cuando la situación empeora o como recordatorio cada 90 minutos.</p>
+    <h3>Colores del radar</h3>
+    <div class="escala">
+      <span style="background:rgb(0,112,0);color:#fff">20–30 lluvia débil</span><span style="background:rgb(8,127,219);color:#fff">30–35</span>
+      <span style="background:rgb(110,13,198);color:#fff">36–42 moderada</span><span style="background:rgb(210,136,59)">45–48</span>
+      <span style="background:rgb(250,196,49)">48–51 fuerte</span><span style="background:rgb(254,250,3)">51–54</span>
+      <span style="background:rgb(254,154,88)">54–57</span><span style="background:rgb(254,95,5)">57–60 posible granizo</span>
+      <span style="background:rgb(253,52,28);color:#fff">60–65</span><span style="background:rgb(128,128,128);color:#fff">65+</span>
+    </div>
+    <h3>Tu código</h3>
+    <p>Sirve para ver el historial de avisos y para darte de baja. Guardalo; también llega en el mensaje de confirmación de ntfy.</p>
+    <p class="leyenda">Es una prueba de concepto: no reemplaza los avisos oficiales. El sur de Mendoza (al sur de Malargüe y General Alvear) todavía no tiene cobertura.</p>
+  </div>
+</dialog>
 </body>
 </html>

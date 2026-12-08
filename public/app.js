@@ -164,8 +164,17 @@ $("btnSuscribir").onclick = async () => {
     m.append("Listo. En la app ntfy tocá + y suscribite a este tema privado: ", el("code", d.ntfy_topic),
       " (o abrí ", el("a", "ntfy.sh/" + d.ntfy_topic,
         { href: "https://ntfy.sh/" + encodeURIComponent(d.ntfy_topic), target: "_blank", rel: "noopener noreferrer" }),
-      ")."), m.append(el("br"), "Guardá tu código de baja: ", el("code", d.id),
-      ". No compartas el tema: quien lo tenga puede leer tus avisos.");
+      ").");
+    m.append(el("br"), "Guardá tu código: ", el("code", d.id),
+      ". Sirve para ver el historial y darte de baja. No compartas el tema: quien lo tenga puede leer tus avisos.");
+    const paso = el("div", "Paso siguiente: abrí ntfy, tocá + y pegá el tema. ", { className: "paso" });
+    const copiar = el("button", "Copiar tema", { className: "sec", type: "button" });
+    copiar.onclick = async () => {
+      try { await navigator.clipboard.writeText(d.ntfy_topic); copiar.textContent = "Copiado ✓"; }
+      catch (e) { copiar.textContent = "Copialo a mano"; }
+    };
+    paso.appendChild(copiar); m.appendChild(paso);
+    $("codigoBaja").value = d.id;
   } catch (e) { $("msg").className = "msg error"; $("msg").textContent = e.message; $("btnSuscribir").disabled = false; }
 };
 
@@ -203,3 +212,35 @@ $("btnBaja").onclick = async () => {
 };
 
 cargarRadar();
+
+
+// --- Ayuda no invasiva: globos ⓘ, ventana "¿Cómo funciona?" y aviso de primera visita
+const globo = $("globo");
+let globoDe = null;
+function mostrarGlobo(btn) {
+  globo.textContent = btn.dataset.ayuda; globo.hidden = false; globoDe = btn;
+  const r = btn.getBoundingClientRect(), w = Math.min(280, window.innerWidth - 16);
+  globo.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + "px";
+  globo.style.top = (r.bottom + 6) + "px";
+}
+function ocultarGlobo() { globo.hidden = true; globoDe = null; }
+document.querySelectorAll("button.info").forEach(b => {
+  b.addEventListener("mouseenter", () => mostrarGlobo(b));
+  b.addEventListener("mouseleave", ocultarGlobo);
+  b.addEventListener("focus", () => mostrarGlobo(b));
+  b.addEventListener("blur", ocultarGlobo);
+  b.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); globoDe === b ? ocultarGlobo() : mostrarGlobo(b); });
+});
+document.addEventListener("click", ocultarGlobo);
+document.addEventListener("keydown", e => { if (e.key === "Escape") ocultarGlobo(); });
+window.addEventListener("scroll", ocultarGlobo, true);
+
+const ayuda = $("ayuda");
+function cerrarPrimeraVez() { $("primeraVez").hidden = true; try { localStorage.setItem("granizo_ayuda_vista", "1"); } catch (e) {} }
+function abrirAyuda() { ayuda.showModal(); cerrarPrimeraVez(); }
+$("btnAyuda").onclick = abrirAyuda;
+$("abrirAyuda2").onclick = abrirAyuda;
+$("cerrarAyuda").onclick = () => ayuda.close();
+$("cerrarPrimeraVez").onclick = cerrarPrimeraVez;
+ayuda.addEventListener("click", e => { if (e.target === ayuda) ayuda.close(); });   // tocar afuera cierra
+try { if (!localStorage.getItem("granizo_ayuda_vista")) $("primeraVez").hidden = false; } catch (e) {}
