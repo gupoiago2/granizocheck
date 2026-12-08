@@ -201,6 +201,9 @@ def cliente(tmp_path, monkeypatch):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setattr(mg, "enviar_ntfy", lambda *a, **k: True)
     import app as aplicacion
+    monkeypatch.setattr(aplicacion, "lugar_admin",
+                        lambda lat, lon: ("Departamento Luján de Cuyo", "Distrito Chacras de Coria"))
+    monkeypatch.setattr(aplicacion, "archivar_dias_cerrados", lambda db: [])
     return aplicacion.app.test_client()
 
 
@@ -422,3 +425,62 @@ def test_historial_por_suscripcion(cliente, monkeypatch):
     h = cliente.get(f"/api/suscripciones/{sid}").get_json()
     assert h["nombre"] == "Casa" and h["historial"][0]["tipo"] == "alerta" and h["nivel_activo"] == 2
     assert cliente.get("/api/suscripciones/inexistente123").status_code == 404
+
+
+# --- afectación DACC por distrito ---------------------------------------------
+def test_normalizar_lugares_dacc_vs_osm():
+    assert mg._mismo_lugar("San Rafael", "Distrito Ciudad de San Rafael")
+    assert mg._mismo_lugar("Lujan De Cuyo", "Departamento Luján de Cuyo")
+    assert mg._mismo_lugar("Villa Tulumaya", "Distrito Villa Tulumaya")
+    assert mg._mismo_lugar("San Martin - Mendoza", "Departamento General San Martín")
+    assert not mg._mismo_lugar("Maipu", "Departamento Luján de Cuyo")
+
+
+def test_afectacion_en_mi_distrito_sube_nivel():
+    v = mg.Vigia("Casa", LAT, LON, departamento="Departamento Luján de Cuyo", distrito="Distrito Chacras de Coria")
+    a = lienzo()
+    mancha(a, punto_a(35, 240), 3, DBZ[51])           # nivel 1 lejano
+    c = capas(a)
+    c.afectacion = [{"departamento": "Lujan De Cuyo", "distrito": "Chacras De Coria", "prob_max": 95.0,
+                     "area_impacto_km2": 12}]
+    r = mg.analizar(c, v, cfg())
+    assert r.nivel == 2 and r.afectacion_exacta and r.cerca
+    _, cuerpo = mg.texto_alerta(r, v, c)
+    assert "DACC estima granizo ahora en tu distrito" in cuerpo
+    c.afectacion = [{"departamento": "Lujan De Cuyo", "distrito": "Ugarteche", "prob_max": 95.0}]
+    r = mg.analizar(c, v, cfg())
+    assert r.nivel == 1 and r.afectacion and not r.afectacion_exacta
+
+
+def test_alta_guarda_departamento(cliente):
+    r = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "nombre": "Casa"})
+    d = cliente.get(f"/api/suscripciones/{r.get_json()['id']}").get_json()
+    assert d["departamento"] == "Departamento Luján de Cuyo"
+
+
+def test_archivo_solo_dias_cerrados(tmp_path, monkeypatch):
+    import app as aplicacion
+    import almacenamiento as alm
+
+    class R:
+        def __init__(self, ok=True, texto="[]", contenido=b"png", js=None):
+            self.ok, self.text, self.content, self._js = ok, texto, contenido, js
+
+        def json(self):
+            return self._js
+    hoy = datetime.now(timezone.utc)
+    actual = (hoy if hoy.hour >= 11 else hoy - timedelta(days=1))
+    dias = [(actual - timedelta(days=k)).strftime("%Y%m%d") for k in (2, 1, 0)]
+    pedidos = []
+
+    def falso_get(url, **k):
+        pedidos.append(url)
+        if url.endswith("file_list.json"):
+            return R(js={d: [] for d in dias})
+        return R(texto='[{"departamento": "San Rafael"}]')
+    monkeypatch.setattr(aplicacion.requests, "get", falso_get)
+    db = alm.ArchivoLocal(tmp_path / "d.json")
+    assert aplicacion.archivar_dias_cerrados(db) == dias[:2]          # el día en curso no
+    assert aplicacion.archivar_dias_cerrados(db) == []                # no repite
+    assert db.hget(aplicacion.ARCHIVO_AFECTACION, dias[0]).startswith("[")
+    assert db.hget(aplicacion.ARCHIVO_MANGA, f"{dias[1]}_granizo_manga")

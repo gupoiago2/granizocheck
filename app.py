@@ -23,7 +23,7 @@ import os
 import re
 import secrets
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -74,6 +74,67 @@ def cabeceras_seguridad(resp):
     return resp
 
 
+UA = {"User-Agent": "granizocheck/1.0 (+https://granizocheck.vercel.app)"}
+
+
+def lugar_admin(lat: float, lon: float) -> tuple[str | None, str | None]:
+    """Departamento y distrito según OpenStreetMap, para cruzar con la afectación
+    de la DACC. Solo se envían las coordenadas. Si falla, (None, None)."""
+    try:
+        r = requests.get("https://nominatim.openstreetmap.org/reverse", headers=UA, timeout=6,
+                         params={"format": "jsonv2", "lat": lat, "lon": lon, "zoom": 14,
+                                 "addressdetails": 1, "accept-language": "es"})
+        a = r.json().get("address", {})
+        dep = a.get("county") or a.get("state_district")
+        dis = a.get("city") or a.get("town") or a.get("village") or a.get("suburb") or a.get("hamlet")
+        return dep, dis
+    except Exception as e:
+        log.warning("Nominatim no respondió: %s", type(e).__name__)
+        return None, None
+
+
+def _completar_lugares(db, maximo: int = 1) -> None:
+    """Suscripciones viejas sin departamento: se completan de a una por ciclo
+    (Nominatim pide como mucho un pedido por segundo)."""
+    hechos = 0
+    for sid, texto in db.hgetall(alm.CLAVE_SUSCRIPCIONES).items():
+        if hechos >= maximo:
+            return
+        s = json.loads(texto)
+        if "departamento" in s:
+            continue
+        hechos += 1
+        dep, dis = lugar_admin(float(s["lat"]), float(s["lon"]))
+        if dep:
+            s["departamento"], s["distrito"] = dep, dis
+            db.hset(alm.CLAVE_SUSCRIPCIONES, sid, json.dumps(s))
+
+
+ARCHIVO_AFECTACION = "granizo:archivo:afectacion"   # hash AAAAMMDD -> JSON del día operativo
+ARCHIVO_MANGA = "granizo:archivo:manga"             # hash AAAAMMDD_capa -> PNG en base64
+
+
+def archivar_dias_cerrados(db) -> list[str]:
+    """Guarda la afectación diaria y las mangas de cada día operativo ya cerrado
+    (11 a 10:59 UTC). El servidor de la DACC solo conserva unos 4 días."""
+    import base64
+    nuevos = []
+    idx = requests.get(f"{mg.BASE_WEB}/file_list.json", headers=UA, timeout=10).json()
+    ahora = datetime.now(timezone.utc)
+    actual = (ahora if ahora.hour >= 11 else ahora - timedelta(days=1)).strftime("%Y%m%d")
+    for dia in sorted(idx):
+        if dia >= actual or db.hget(ARCHIVO_AFECTACION, dia) is not None:
+            continue
+        r = requests.get(f"{mg.BASE_WEB}/{dia}/manga_afectacion_diaria.json", headers=UA, timeout=10)
+        db.hset(ARCHIVO_AFECTACION, dia, r.text if r.ok else "null")
+        for capa in ("granizo_manga", "dbz_manga"):
+            m = requests.get(f"{mg.BASE_WEB}/{dia}/_{capa}.png", headers=UA, timeout=15)
+            if m.ok:
+                db.hset(ARCHIVO_MANGA, f"{dia}_{capa}", base64.b64encode(m.content).decode())
+        nuevos.append(dia)
+    return nuevos
+
+
 def _db():
     db = alm.conectar()
     # Cuenta cada mensaje que sale por ntfy, por día UTC
@@ -111,7 +172,8 @@ def _vigias(db) -> list[mg.Vigia]:
         try:
             s = json.loads(texto)
             vigias.append(mg.Vigia(nombre=s["nombre"], lat=float(s["lat"]), lon=float(s["lon"]),
-                                   ntfy_topic=s["ntfy_topic"]))
+                                   ntfy_topic=s["ntfy_topic"], departamento=s.get("departamento"),
+                                   distrito=s.get("distrito")))
         except Exception:
             log.warning("Suscripción %s ilegible; se saltea", sid)
     return vigias
@@ -184,9 +246,12 @@ def suscribir():
     # Cualquiera que conozca un tema de ntfy.sh puede leerlo y publicar en él.
     topic = "granizo-" + secrets.token_hex(16)
     sid = secrets.token_urlsafe(18)
-    db.hset(alm.CLAVE_SUSCRIPCIONES, sid, json.dumps(
-        {"nombre": nombre, "lat": round(lat, 5), "lon": round(lon, 5), "ntfy_topic": topic,
-         "alta": datetime.now(timezone.utc).isoformat()}))
+    dep, dis = lugar_admin(lat, lon)
+    registro = {"nombre": nombre, "lat": round(lat, 5), "lon": round(lon, 5), "ntfy_topic": topic,
+                "alta": datetime.now(timezone.utc).isoformat()}
+    if dep:
+        registro.update(departamento=dep, distrito=dis)
+    db.hset(alm.CLAVE_SUSCRIPCIONES, sid, json.dumps(registro))
     v = mg.Vigia(nombre, lat, lon, ntfy_topic=topic)
     enviado = mg.enviar_ntfy(topic, "✅ Suscripción al monitor de granizo",
                              f"Vas a recibir alertas para {nombre}. Para darte de baja guardá este código: {sid}",
@@ -207,6 +272,7 @@ def ver_suscripcion(sid):
     v = mg.Vigia(nombre=s["nombre"], lat=float(s["lat"]), lon=float(s["lon"]))
     ev = json.loads(db.get(alm.CLAVE_ESTADO) or "{}").get("vigias", {}).get(v.clave, {})
     return jsonify(nombre=s["nombre"], lat=s["lat"], lon=s["lon"], alta=s.get("alta"),
+                   departamento=s.get("departamento"), distrito=s.get("distrito"),
                    nivel_activo=ev.get("nivel_activo", 0),
                    historial=list(reversed(ev.get("historial") or [])))
 
@@ -238,6 +304,18 @@ def check():
     if not db.tomar_candado("granizo:candado", 110):
         return jsonify(ok=True, omitido="Ya hay un chequeo en curso"), 200
     try:
+        # Tareas livianas, como mucho una vez por hora
+        if db.tomar_candado("granizo:tareas_horarias", 3600):
+            try:
+                dias = archivar_dias_cerrados(db)
+                if dias:
+                    log.info("Archivados días operativos: %s", ", ".join(dias))
+            except Exception as e:
+                log.warning("No pude archivar la afectación: %s", type(e).__name__)
+        try:
+            _completar_lugares(db)
+        except Exception as e:
+            log.warning("No pude completar lugares: %s", type(e).__name__)
         vigias = _vigias(db)
         if not vigias:
             publico = {"momento": datetime.now(timezone.utc).isoformat(), "suscripciones": 0,
@@ -253,6 +331,7 @@ def check():
                    "en_alerta": sum(1 for u in resumen["ubicaciones"] if u["nivel"] > 0),
                    "en_camino": sum(1 for u in resumen["ubicaciones"] if u.get("llegada_min")),
                    "celdas_seguidas": resumen.get("celdas_seguidas"), "rayos_region": resumen.get("rayos"),
+                   "distritos_afectados_dacc": resumen.get("afectacion_dacc"),
                    "sin_cambios": resumen["sin_cambios"], "error": resumen["error"]}
         db.set(alm.CLAVE_RESUMEN, json.dumps(publico))
         hoy = _ntfy_hoy(db)
@@ -269,6 +348,7 @@ def salud():
     texto = db.get(alm.CLAVE_RESUMEN)
     datos = json.loads(texto) if texto else {"momento": None}
     hoy = _ntfy_hoy(db)
+    datos["dias_archivados"] = db.hlen(ARCHIVO_AFECTACION)
     datos["ntfy_hoy"] = {"mensajes": hoy, "tope": NTFY_TOPE_DIARIO, "cerca_del_tope": hoy >= NTFY_TOPE_DIARIO * 0.8}
     return jsonify(datos)
 

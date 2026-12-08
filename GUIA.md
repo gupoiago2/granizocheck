@@ -51,6 +51,10 @@ Calibración con la tarde del 08/12/2026 (15 a 21 UTC, 186 imágenes, 441 puntos
 
 **Rayos:** se leen los rayos GLM del visor de la DACC (últimos ~5 min). Se informan en la alerta, y 8 o más rayos a menos de 15 km disparan nivel 1 aunque el radar no marque núcleo.
 
+**Afectación DACC:** en cada ciclo se lee `HHMMSS_afectacion.json`, la estimación de la DACC de los distritos con granizo en ese momento. Al suscribirse se guarda el departamento y el distrito de la ubicación (Nominatim; las suscripciones viejas se completan de a una por ciclo). Si la DACC marca granizo en el distrito de la ubicación, el nivel sube (a 2 si el radar ya marcaba tormenta en la zona, si no a 1) y la alerta lo dice. Si solo coincide el departamento, se agrega como dato.
+
+**Archivo para calibrar:** una vez por hora, `/api/check` guarda en Redis cada día operativo cerrado (11 a 10:59 UTC): `granizo:archivo:afectacion` (resumen de distritos) y `granizo:archivo:manga` (mangas de granizo y reflectividad en PNG, base64). El servidor de la DACC solo conserva unos 4 días. `/api/salud` muestra `dias_archivados`.
+
 **Historial:** con el código de baja, la página muestra los últimos 30 avisos de esa ubicación (`GET /api/suscripciones/<código>`).
 
 ## 2. Despliegue en Vercel (plan gratis)

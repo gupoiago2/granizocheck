@@ -182,6 +182,8 @@ class Vigia:
     lon: float
     ntfy_topic: str | None = None
     telegram_chat_id: str | None = None
+    departamento: str | None = None     # para cruzar con la afectación de la DACC
+    distrito: str | None = None
 
     @property
     def clave(self) -> str:
@@ -231,6 +233,7 @@ class Capas:
     firma: str
     previa: "Capas | None" = None                 # imagen de unos minutos antes (persistencia y movimiento)
     rayos: list[tuple[float, float]] | None = None  # (lat, lon) de los últimos ~5 min; None = sin dato
+    afectacion: list[dict] | None = None  # distritos con granizo estimado por la DACC; None = sin dato
 
 
 def borrar_ecos_fijos(capas: Capas) -> None:
@@ -311,6 +314,11 @@ def descargar(cfg) -> Capas:
         hhmmss = horas[-1]
         hora = datetime.strptime(dia + hhmmss, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
         capas = _bajar_png(s, indice, dia, hhmmss, hora, cfg)
+        try:
+            r = s.get(f"{BASE_WEB}/{dia}/{hhmmss}_afectacion.json", timeout=10)
+            capas.afectacion = r.json() if r.ok else None
+        except Exception as e:
+            log.warning("Sin afectación DACC: %s", type(e).__name__)
         log.info("Radar interactivo %s UTC%s", hora.strftime("%d/%m %H:%M"),
                  "" if capas.granizo is not None else " (sin capa de granizo)")
         # Imagen previa (~6 min antes) para persistencia y movimiento de las tormentas
@@ -383,6 +391,8 @@ class Resultado:
     caja_zona: tuple[int, int, int, int] = (0, 0, 0, 0)
     rayos_cerca: int = 0        # dentro de rayos_radio_km
     rayos_zona: int = 0         # dentro de toda la zona vigilada
+    afectacion: dict | None = None   # entrada de la DACC que coincide con la ubicación
+    afectacion_exacta: bool = False  # coincide el distrito (no solo el departamento)
     cerca: bool = False         # algún núcleo dentro del círculo cercano
 
 
@@ -463,8 +473,34 @@ def analizar(capas: Capas, v: Vigia, cfg: dict) -> Resultado:
             res.rayos_cerca += d <= cfg["rayos_radio_km"]
         if res.nivel == 0 and res.rayos_cerca >= cfg["rayos_nivel1"]:
             res.nivel = 1           # tormenta eléctrica encima aunque el radar no marque núcleo
+    if capas.afectacion and v.departamento:
+        for a in capas.afectacion:
+            if not _mismo_lugar(a.get("departamento"), v.departamento):
+                continue
+            exacta = bool(v.distrito) and _mismo_lugar(a.get("distrito"), v.distrito)
+            if res.afectacion is None or (exacta and not res.afectacion_exacta):
+                res.afectacion, res.afectacion_exacta = a, exacta
+        if res.afectacion_exacta:
+            # La DACC estima granizo en el distrito de la ubicación
+            res.nivel = 2 if res.nivel >= 1 else max(res.nivel, 1)
+            res.cerca = True
     res.nucleos.sort(key=lambda n: (n.capa != "granizo", n.distancia_km))
     return res
+
+
+def normalizar_lugar(texto: str | None) -> str:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode().lower()
+    t = re.sub(r"\s+-\s+.*$", "", t)                 # "San Martin - Mendoza" -> "san martin"
+    t = re.sub(r"^(departamento|distrito)\s+", "", t)
+    t = re.sub(r"^(ciudad de|villa)\s+", "", t)
+    t = re.sub(r"^general\s+", "", t)
+    return re.sub(r"[^a-z0-9 ]", "", t).strip()
+
+
+def _mismo_lugar(a: str | None, b: str | None) -> bool:
+    x, y = normalizar_lugar(a), normalizar_lugar(b)
+    return bool(x and y) and (x == y or x in y or y in x)
 
 
 # ---------------------------------------------------------------------------
@@ -620,6 +656,11 @@ def texto_alerta(res: Resultado, v: Vigia, capas: Capas) -> tuple[str, str]:
             lineas.append(f"• Probabilidad de granizo {nc.valor_max}% o más {donde}")
         else:
             lineas.append(f"• Núcleo de {nc.valor_max}+ dBZ {donde}")
+    if res.afectacion:
+        a = res.afectacion
+        donde = f"tu distrito ({a.get('distrito')})" if res.afectacion_exacta else f"el departamento {a.get('departamento')}"
+        lineas.append(f"• La DACC estima granizo ahora en {donde}: prob. hasta {a.get('prob_max', 0):.0f}%, "
+                      f"{a.get('area_impacto_km2', '?')} km²")
     if res.rayos_zona:
         lineas.append(f"• ⚡ {res.rayos_zona} rayo(s) en la zona en los últimos 5 min")
     if not res.nucleos and res.rayos_cerca:
@@ -892,7 +933,7 @@ def procesar(cfg: dict, vigias: list[Vigia], estado: dict, obtener, sin_enviar: 
             if notificar(v, titulo, cuerpo, png, prio, tags, sin_enviar):
                 ev["nivel_activo"], ev["ultima_alerta"] = nivel, ahora.isoformat()
                 anotar(ev, ahora, "alerta", nivel=nivel, dbz_max=res.dbz_max, granizo_max=res.granizo_max,
-                       rayos=res.rayos_zona)
+                       rayos=res.rayos_zona, afectacion_dacc=bool(res.afectacion_exacta))
         elif accion == "fin":
             if notificar(v, f"🟢 Fin de alerta – {v.nombre}",
                          f"Sin núcleos fuertes en la zona hace {cfg['aviso_fin_tras_min']} min.",
@@ -917,6 +958,7 @@ def procesar(cfg: dict, vigias: list[Vigia], estado: dict, obtener, sin_enviar: 
                                        "llegada_min": round(eta) if eta else None, "accion": accion})
     resumen["celdas_seguidas"] = len(seguidas)
     resumen["rayos"] = None if capas.rayos is None else len(capas.rayos)
+    resumen["afectacion_dacc"] = None if capas.afectacion is None else len(capas.afectacion)
     # olvidar el estado de ubicaciones que ya no están suscriptas
     vigentes = {v.clave for v in vigias}
     estado["vigias"] = {k: e for k, e in estado["vigias"].items() if k in vigentes}
