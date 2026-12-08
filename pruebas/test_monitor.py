@@ -263,7 +263,7 @@ def test_limite_de_altas_por_ip(cliente):
 def test_cabeceras_de_seguridad(cliente):
     h = cliente.get("/").headers
     assert "frame-ancestors 'none'" in h["Content-Security-Policy"]
-    assert h["X-Content-Type-Options"] == "nosniff" and h["Referrer-Policy"] == "no-referrer"
+    assert h["X-Content-Type-Options"] == "nosniff" and h["Referrer-Policy"] == "strict-origin-when-cross-origin"
     assert cliente.get("/app.js").status_code == 200
 
 

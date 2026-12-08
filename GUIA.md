@@ -82,7 +82,7 @@ El plan Hobby de Vercel solo permite crons una vez por día. Por eso el chequeo 
 - **Mensajes:** no llevan datos personales más allá del nombre que puso la persona. Al tocar la notificación se abre `APP_URL`.
 - **Cupo de ntfy.sh:** cerca de 250 mensajes por día por IP de origen. `/api/salud` muestra `ntfy_hoy`; desde `NTFY_RESERVA_ALTAS` mensajes se frenan las altas para dejar el resto a las alertas, y el log avisa al 80 %.
 - **Abuso:** límite de altas y bajas por IP (la IP se guarda solo como hash y vence en una hora), máximo de suscripciones, pedidos de hasta 4 KB, nombre sin marcado.
-- **Navegador:** CSP sin scripts en línea, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: no-referrer`, HSTS, Leaflet con SRI.
+- **Navegador:** CSP sin scripts en línea, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` (OpenStreetMap exige el Referer para servir teselas), HSTS, Leaflet con SRI.
 - **Cron:** `CRON_SECRET` solo por cabecera `Authorization`, comparado en tiempo constante.
 - Si hace falta más: ntfy.sh Pro (temas reservados con token) o un servidor ntfy propio con `NTFY_SERVER` y `NTFY_TOKEN`.
 

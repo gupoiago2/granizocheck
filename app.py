@@ -54,7 +54,7 @@ CSP = "; ".join([
     "default-src 'self'",
     "script-src 'self' https://unpkg.com",
     "style-src 'self' 'unsafe-inline' https://unpkg.com",
-    "img-src 'self' data: https://*.tile.openstreetmap.org https://unpkg.com https://www2.contingencias.mendoza.gov.ar",
+    "img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com https://www2.contingencias.mendoza.gov.ar",
     "connect-src 'self' https://nominatim.openstreetmap.org",
     "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 ])
@@ -65,7 +65,7 @@ def cabeceras_seguridad(resp):
     resp.headers.setdefault("Content-Security-Policy", CSP)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
-    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     resp.headers.setdefault("Permissions-Policy", "geolocation=(self), camera=(), microphone=()")
     resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     if request.path.startswith("/api/"):

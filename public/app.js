@@ -4,31 +4,67 @@ const $ = (id) => document.getElementById(id);
 let cfg = null, punto = null, marcador = null, zona = [], capa = null, tipoCapa = "dbz";
 
 const mapa = L.map("mapa", { minZoom: 7 }).setView([-33.4, -68.6], 8);
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 18, attribution: "© OpenStreetMap"
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 18, attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a>"
 }).addTo(mapa);
 
 function dentroDe(b, lat, lon) { return lat >= b[0][0] && lat <= b[1][0] && lon >= b[0][1] && lon <= b[1][1]; }
 
+const REFRESCO_MS = 2 * 60 * 1000;   // el radar publica una imagen cada 2 minutos
+let ultimaConsulta = 0;
+
 async function cargarRadar() {
-  cfg = await (await fetch("/api/radar")).json();
-  const m = cfg.mendoza;
-  const caja = L.latLngBounds([m.lat_min, m.lon_min], [m.lat_max, m.lon_max]);
-  mapa.setMaxBounds(caja.pad(0.15));
-  pintarCapa();
+  ultimaConsulta = Date.now();
+  let nuevo;
+  try {
+    const r = await fetch("/api/radar", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    nuevo = await r.json();
+  } catch (e) {
+    if (!cfg) $("horaRadar").textContent = "No pude cargar el radar. Reintento en 2 minutos.";
+    return;
+  }
+  const primeraVez = !cfg, cambio = !cfg || cfg.dbz !== nuevo.dbz || cfg.granizo !== nuevo.granizo;
+  cfg = nuevo;
+  if (primeraVez) {
+    const m = cfg.mendoza;
+    mapa.setMaxBounds(L.latLngBounds([m.lat_min, m.lon_min], [m.lat_max, m.lon_max]).pad(0.15));
+  }
+  if (cambio) pintarCapa(); else mostrarHora();
+}
+
+function mostrarHora() {
+  if (!cfg || !cfg.hora) return;
+  const h = new Date(cfg.hora), min = Math.round((Date.now() - h) / 60000);
+  $("horaRadar").textContent = "Imagen del radar: " + h.toLocaleTimeString("es-AR",
+    { hour: "2-digit", minute: "2-digit", timeZone: "America/Argentina/Mendoza" }) +
+    ` hora Argentina (hace ${min} min). Se actualiza sola cada 2 minutos.` +
+    (min > 20 ? " El radar está demorado." : "");
 }
 
 function pintarCapa() {
-  if (capa) mapa.removeLayer(capa);
   const url = tipoCapa === "dbz" ? cfg.dbz : cfg.granizo;
   $("capaDbz").style.fontWeight = tipoCapa === "dbz" ? 800 : 500;
   $("capaGranizo").style.fontWeight = tipoCapa === "granizo" ? 800 : 500;
-  if (!url) { $("horaRadar").textContent = "El radar no está disponible en este momento."; return; }
-  capa = L.imageOverlay(url, cfg.limites, { opacity: 0.75, interactive: false }).addTo(mapa);
-  const h = new Date(cfg.hora);
-  $("horaRadar").textContent = "Imagen del radar: " + h.toLocaleTimeString("es-AR",
-    { hour: "2-digit", minute: "2-digit", timeZone: "America/Argentina/Mendoza" }) + " hora Argentina.";
+  if (!url) {
+    if (capa) { mapa.removeLayer(capa); capa = null; }
+    $("horaRadar").textContent = "El radar no está disponible en este momento."; return;
+  }
+  // Se precarga la imagen nueva y recién ahí se cambia, para que el mapa no parpadee
+  const img = new Image();
+  img.onload = () => {
+    if (capa) capa.setUrl(url).setBounds(L.latLngBounds(cfg.limites));
+    else capa = L.imageOverlay(url, cfg.limites, { opacity: 0.75, interactive: false }).addTo(mapa);
+    mostrarHora();
+  };
+  img.onerror = () => mostrarHora();
+  img.src = url;
 }
+
+setInterval(() => { if (!document.hidden) cargarRadar(); else mostrarHora(); }, REFRESCO_MS);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && Date.now() - ultimaConsulta > 60000) cargarRadar();
+});
 $("capaDbz").onclick = () => { tipoCapa = "dbz"; pintarCapa(); };
 $("capaGranizo").onclick = () => { tipoCapa = "granizo"; pintarCapa(); };
 
