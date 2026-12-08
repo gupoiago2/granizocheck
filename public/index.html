@@ -107,10 +107,13 @@
   dialog { max-width:560px; width:calc(100% - 32px); border:0; border-radius:14px; padding:0; color:var(--tinta); }
   dialog::backdrop { background:rgba(23,32,42,.45); }
   dialog .cuerpo { padding:22px 24px; max-height:82vh; overflow:auto; }
+  dialog h2:focus { outline:none; }
   dialog h2 { font-size:20px; text-transform:none; letter-spacing:-.01em; color:var(--tinta); margin:0 0 8px; }
   dialog h3 { font-size:15px; margin:20px 0 6px; }
   dialog p, dialog li { font-size:14px; }
-  dialog .cerrar { position:sticky; top:0; float:right; min-height:36px; padding:6px 12px; }
+  dialog .cerrar { position:sticky; top:0; float:right; width:32px; height:32px; min-height:0; padding:0; margin:-6px -8px 0 8px;
+                  border-radius:50%; background:transparent; color:var(--suave); font-size:20px; font-weight:400; line-height:1; }
+  dialog .cerrar:hover:not(:disabled) { background:var(--hueco); color:var(--tinta); transform:none; }
   .escala { display:flex; flex-wrap:wrap; gap:4px; font-size:12px; }
   .escala span { padding:3px 7px; border-radius:5px; color:#111; }
 
@@ -215,8 +218,8 @@
 <div id="globo" role="tooltip" hidden></div>
 <dialog id="avisos" aria-labelledby="avisosTitulo">
   <div class="cuerpo">
-    <button type="button" class="cerrar" id="cerrarAvisos">Cerrar</button>
-    <h2 id="avisosTitulo">Último aviso</h2>
+    <button type="button" class="cerrar" id="cerrarAvisos" aria-label="Cerrar" title="Cerrar">✕</button>
+    <h2 tabindex="-1" autofocus id="avisosTitulo">Último aviso</h2>
     <div id="avisoActual"></div>
     <h3 id="avisosPreviosTitulo" hidden>Avisos anteriores en este dispositivo</h3>
     <ul id="avisosPrevios" class="historial"></ul>
@@ -224,8 +227,8 @@
 </dialog>
 <dialog id="ayuda" aria-labelledby="ayudaTitulo">
   <div class="cuerpo">
-    <button type="button" class="cerrar" id="cerrarAyuda">Cerrar</button>
-    <h2 id="ayudaTitulo">Cómo funciona</h2>
+    <button type="button" class="cerrar" id="cerrarAyuda" aria-label="Cerrar" title="Cerrar">✕</button>
+    <h2 tabindex="-1" autofocus id="ayudaTitulo">Cómo funciona</h2>
     <p>El monitor mira el radar de la Dirección de Agricultura y Contingencias Climáticas cada pocos minutos y te avisa al celular cuando se acerca una tormenta fuerte o con granizo al lugar que elegiste.</p>
     <h3>1. Elegí tu lugar</h3>
     <p>Buscalo por dirección, tocá el mapa o usá tu ubicación. El círculo es la zona cercana (15 km) y la cuña hacia el oeste y suroeste es de donde suelen venir las tormentas, por eso se vigila más lejos.</p>
