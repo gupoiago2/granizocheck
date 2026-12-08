@@ -29,6 +29,15 @@ async function cargarRadar() {
   if (primeraVez) {
     const m = cfg.mendoza;
     mapa.setMaxBounds(L.latLngBounds([m.lat_min, m.lon_min], [m.lat_max, m.lon_max]).pad(0.15));
+    // Franja sur de la provincia que el radar de la DACC no cubre
+    const sur = cfg.limites[0][0];
+    L.rectangle([[m.lat_min, m.lon_min], [sur, m.lon_max]], {
+      color: "#6b7280", weight: 1, dashArray: "4 4", fillColor: "#6b7280", fillOpacity: 0.18, interactive: false,
+    }).addTo(mapa);
+    L.marker([(m.lat_min + sur) / 2, (m.lon_min + m.lon_max) / 2], {
+      interactive: false, keyboard: false,
+      icon: L.divIcon({ className: "sin-cobertura", html: "Sin cobertura de radar", iconSize: [170, 16], iconAnchor: [85, 8] }),
+    }).addTo(mapa);
   }
   if (cambio) pintarCapa(); else mostrarHora();
 }
@@ -153,6 +162,10 @@ function dibujarZona(lat, lon) {
 
 async function elegir(lat, lon, etiqueta) {
   $("msg").textContent = ""; punto = null;
+  if (cfg && lat < cfg.limites[0][0]) {
+    mostrarUbic("Esa zona del sur de Mendoza (sur de Malargüe) todavía no tiene cobertura de radar, así que no podríamos avisarte. Elegí un punto más al norte.", true);
+    return;
+  }
   if (cfg && !dentroDe(cfg.limites, lat, lon)) { mostrarUbic("Ese punto queda fuera de la cobertura del radar.", true); return; }
   mostrarUbic("Verificando que esté en Mendoza…");
   let nombreLugar = etiqueta, enMendoza = false;

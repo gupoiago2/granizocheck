@@ -90,6 +90,8 @@
   h1.marca img { flex:none; }
   h1.marca .acento { color:var(--acento); }
   p.lema { margin:10px 0 0; font-size:15px; font-weight:600; color:var(--tinta); }
+  .sin-cobertura { background:none; border:0; color:#374151; font:600 12px/1.2 system-ui, sans-serif; white-space:nowrap;
+    text-align:center; text-shadow:0 0 3px #fff, 0 0 3px #fff; }
   .titulo { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 
   button.info { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; min-height:18px;
@@ -158,6 +160,7 @@
     <ul id="resultados"></ul>
     <button id="btnGps" class="sec ancho" style="margin-top:8px">📍 Usar mi ubicación</button>
     <div class="ubic" id="ubic">También podés hacer clic en el mapa.</div>
+    <p class="nota">Cubre casi toda la provincia. El extremo sur (sur de Malargüe, la franja gris del mapa) todavía no tiene radar.</p>
 
     <label for="nombre">Nombre del lugar <button type="button" class="info" aria-label="Ayuda" data-ayuda="Un nombre corto para reconocer el aviso, por ejemplo Casa o Finca norte. Aparece en el título de cada notificación.">i</button></label>
     <input id="nombre" maxlength="40" placeholder="Ej.: Casa, Finca, Viñedo norte">
@@ -241,7 +244,7 @@
     </div>
     <h3>Tu código</h3>
     <p>Sirve para ver el historial de avisos y para darte de baja. Guardalo; también llega en el mensaje de confirmación de ntfy.</p>
-    <p class="leyenda">Es una prueba de concepto: no reemplaza los avisos oficiales. El sur de Mendoza (al sur de Malargüe y General Alvear) todavía no tiene cobertura.</p>
+    <p class="leyenda">Es una prueba de concepto: no reemplaza los avisos oficiales. El extremo sur de Mendoza (sur de Malargüe) todavía no tiene cobertura de radar.</p>
   </div>
 </dialog>
 </body>
