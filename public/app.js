@@ -108,7 +108,7 @@ function pintarZonas() {
   if (!zonas) { est.textContent = "Probabilidad de granizo de la DACC. Las zonas suelen ser chicas: acercá el mapa para verlas."; return; }
   if (!zonas.length) { est.textContent = "Sin probabilidad de granizo en este momento. El mapa queda vacío hasta que la DACC detecte riesgo."; return; }
   marcasGranizo = L.layerGroup(zonas.map((z) => L.circleMarker([z.lat, z.lon], {
-    radius: 14, color: COLOR_PROB(z.prob), weight: 3, fill: false, bubblingMouseEvents: false,
+    radius: 14, color: COLOR_PROB(z.prob), weight: 3, fill: true, fillColor: COLOR_PROB(z.prob), fillOpacity: 0.08, bubblingMouseEvents: false,
   }).bindTooltip(`Granizo probable: hasta ${z.prob} % (${z.km2} km²)`))).addTo(mapa);
   const max = Math.max(...zonas.map((z) => z.prob));
   est.textContent = `${zonas.length} ${zonas.length === 1 ? "zona" : "zonas"} con probabilidad de granizo (máx. ${max} %), marcadas con un círculo. Tocá un círculo para ver el detalle.`;
