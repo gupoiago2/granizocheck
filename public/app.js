@@ -285,6 +285,7 @@ $("btnSuscribir").onclick = async () => {
   const m = $("msg");
   if (!punto) {
     m.className = "msg error"; m.textContent = "Primero elegí tu lugar: buscalo, usá tu ubicación o tocá el mapa.";
+    mostrarUbic("Falta elegir tu lugar: buscalo, usá tu ubicación o tocá el mapa.", true);
     $("buscar").scrollIntoView({ behavior: "smooth", block: "center" }); $("buscar").focus({ preventScroll: true });
     return;
   }
