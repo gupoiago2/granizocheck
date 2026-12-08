@@ -2,6 +2,7 @@
 (PNG 500x700 RGBA, fondo transparente) y latest.gif. Correr: python -m pytest pruebas -q"""
 import io
 import json
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -212,7 +213,6 @@ def test_alta_valida_y_baja(cliente):
 
 @pytest.mark.parametrize("cuerpo", [
     {"lat": -31.54, "lon": -68.53, "ntfy_topic": "granizo-mza-abc123"},   # San Juan
-    {"lat": LAT, "lon": LON, "ntfy_topic": "corto"},
     {"lat": "x", "lon": LON, "ntfy_topic": "granizo-mza-abc123"},
 ])
 def test_alta_invalida(cliente, cuerpo):
@@ -221,7 +221,7 @@ def test_alta_invalida(cliente, cuerpo):
 
 def test_check_exige_clave(cliente, monkeypatch):
     assert cliente.get("/api/check").status_code == 401
-    assert cliente.get("/api/check?clave=otra").status_code == 401
+    assert cliente.get("/api/check?clave=secreto-de-prueba").status_code == 401   # solo por cabecera
     cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "ntfy_topic": "granizo-mza-abc123"})
     a = lienzo()
     mancha(a, punto_a(3, 0), 3, DBZ[60])
@@ -236,3 +236,61 @@ def test_en_vercel_sin_redis_responde_503(cliente, monkeypatch):
     monkeypatch.setenv("VERCEL", "1")
     r = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "ntfy_topic": "granizo-mza-abc123"})
     assert r.status_code == 503
+
+
+def test_tema_lo_genera_el_servidor(cliente):
+    r = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "ntfy_topic": "tema-elegido-por-mi"})
+    tema = r.get_json()["ntfy_topic"]
+    assert r.status_code == 201 and tema != "tema-elegido-por-mi"
+    assert re.fullmatch(r"granizo-[0-9a-f]{32}", tema)
+
+
+def test_nombre_sin_marcado(cliente):
+    r = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "nombre": "<b>Casa</b>\n"})
+    import app as aplicacion
+    datos = json.loads(aplicacion._db().hgetall("granizo:suscripciones")[r.get_json()["id"]])
+    assert datos["nombre"] == "bCasa/b"
+
+
+def test_limite_de_altas_por_ip(cliente):
+    codigos = [cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON},
+                            headers={"x-real-ip": "203.0.113.7"}).status_code for _ in range(6)]
+    assert codigos == [201] * 5 + [429]
+    otra = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON}, headers={"x-real-ip": "203.0.113.8"})
+    assert otra.status_code == 201
+
+
+def test_cabeceras_de_seguridad(cliente):
+    h = cliente.get("/").headers
+    assert "frame-ancestors 'none'" in h["Content-Security-Policy"]
+    assert h["X-Content-Type-Options"] == "nosniff" and h["Referrer-Policy"] == "no-referrer"
+    assert cliente.get("/app.js").status_code == 200
+
+
+def test_pedido_grande_rechazado(cliente):
+    r = cliente.post("/api/suscripciones", data="x" * 10000, content_type="application/json")
+    assert r.status_code == 413
+
+
+def test_contador_ntfy_y_reserva(cliente, monkeypatch):
+    import app as aplicacion
+    monkeypatch.setattr(aplicacion, "NTFY_RESERVA_ALTAS", 2)
+
+    def falso_envio(*a, **k):
+        mg.AL_ENVIAR_NTFY()
+        return True
+    monkeypatch.setattr(mg, "enviar_ntfy", falso_envio)
+    for ip in ("10.0.0.1", "10.0.0.2"):
+        assert cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON}, headers={"x-real-ip": ip}).status_code == 201
+    assert cliente.get("/api/salud").get_json()["ntfy_hoy"]["mensajes"] == 2
+    r = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON}, headers={"x-real-ip": "10.0.0.3"})
+    assert r.status_code == 503
+
+
+def test_ntfy_rechaza_tema_y_servidor_inseguros(monkeypatch):
+    llamados = []
+    monkeypatch.setattr(mg.requests, "post", lambda *a, **k: llamados.append(a))
+    assert mg.enviar_ntfy("../admin", "t", "c", None, 3, "x") is False
+    monkeypatch.setenv("NTFY_SERVER", "http://ntfy.example")
+    assert mg.enviar_ntfy("granizo-abc", "t", "c", None, 3, "x") is False
+    assert llamados == []

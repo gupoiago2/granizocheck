@@ -2,6 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Alerta de granizo · Mendoza</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
@@ -55,10 +56,8 @@
     <label for="nombre">Nombre del lugar</label>
     <input id="nombre" maxlength="40" placeholder="Ej.: Casa, Finca, Viñedo norte">
 
-    <label for="topic">Tema de ntfy</label>
-    <input id="topic" maxlength="64">
-    <p class="leyenda" style="margin-top:6px">Instalá la app <b>ntfy</b> (Android o iOS) y suscribite a este tema.
-      Cualquiera que lo conozca puede leer los avisos, así que dejalo difícil de adivinar.</p>
+    <p class="leyenda" style="margin-top:10px">Los avisos llegan por la app <b>ntfy</b> (Android o iOS).
+      Al suscribirte te damos un tema privado: no lo compartas, porque quien lo conozca puede leer tus avisos.</p>
 
     <button id="btnSuscribir" disabled style="margin-top:8px;width:100%">Suscribirme</button>
     <div class="msg" id="msg"></div>
@@ -80,140 +79,8 @@
   <div id="mapa"></div>
 </div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+<script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
         integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script>
-const NOMINATIM = "https://nominatim.openstreetmap.org";
-const $ = (id) => document.getElementById(id);
-let cfg = null, punto = null, marcador = null, zona = [], capa = null, tipoCapa = "dbz";
-
-const mapa = L.map("mapa", { minZoom: 7 }).setView([-33.4, -68.6], 8);
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 18, attribution: "© OpenStreetMap"
-}).addTo(mapa);
-
-function aleatorio(n) {
-  const a = new Uint8Array(n); crypto.getRandomValues(a);
-  return Array.from(a, b => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
-}
-$("topic").value = "granizo-mza-" + aleatorio(8);
-
-function dentroDe(b, lat, lon) { return lat >= b[0][0] && lat <= b[1][0] && lon >= b[0][1] && lon <= b[1][1]; }
-
-async function cargarRadar() {
-  cfg = await (await fetch("/api/radar")).json();
-  const m = cfg.mendoza;
-  const caja = L.latLngBounds([m.lat_min, m.lon_min], [m.lat_max, m.lon_max]);
-  mapa.setMaxBounds(caja.pad(0.15));
-  pintarCapa();
-}
-
-function pintarCapa() {
-  if (capa) mapa.removeLayer(capa);
-  const url = tipoCapa === "dbz" ? cfg.dbz : cfg.granizo;
-  $("capaDbz").style.fontWeight = tipoCapa === "dbz" ? 800 : 500;
-  $("capaGranizo").style.fontWeight = tipoCapa === "granizo" ? 800 : 500;
-  if (!url) { $("horaRadar").textContent = "El radar no está disponible en este momento."; return; }
-  capa = L.imageOverlay(url, cfg.limites, { opacity: 0.75, interactive: false }).addTo(mapa);
-  const h = new Date(cfg.hora);
-  $("horaRadar").textContent = "Imagen del radar: " + h.toLocaleTimeString("es-AR",
-    { hour: "2-digit", minute: "2-digit", timeZone: "America/Argentina/Mendoza" }) + " hora Argentina.";
-}
-$("capaDbz").onclick = () => { tipoCapa = "dbz"; pintarCapa(); };
-$("capaGranizo").onclick = () => { tipoCapa = "granizo"; pintarCapa(); };
-
-function destino(lat, lon, km, rumbo) {
-  const R = 6371, d = km / R, b = rumbo * Math.PI / 180, p1 = lat * Math.PI / 180, l1 = lon * Math.PI / 180;
-  const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(b));
-  const l2 = l1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
-  return [p2 * 180 / Math.PI, l2 * 180 / Math.PI];
-}
-
-function dibujarZona(lat, lon) {
-  zona.forEach(z => mapa.removeLayer(z)); zona = [];
-  if (!cfg) return;
-  zona.push(L.circle([lat, lon], { radius: cfg.radio_km * 1000, color: "#1f5fd1", weight: 2, fillOpacity: 0.05 }).addTo(mapa));
-  const [desde, hasta] = cfg.sector, alcance = cfg.radio_km + cfg.margen_km, pts = [[lat, lon]];
-  for (let a = desde; a <= hasta; a += 5) pts.push(destino(lat, lon, alcance, a));
-  pts.push(destino(lat, lon, alcance, hasta));
-  zona.push(L.polygon(pts, { color: "#1f5fd1", weight: 1, dashArray: "4 4", fillOpacity: 0.04 }).addTo(mapa));
-}
-
-async function elegir(lat, lon, etiqueta) {
-  $("msg").textContent = ""; $("btnSuscribir").disabled = true;
-  if (cfg && !dentroDe(cfg.limites, lat, lon)) { mostrarUbic("Ese punto queda fuera de la cobertura del radar.", true); return; }
-  mostrarUbic("Verificando que esté en Mendoza…");
-  let nombreLugar = etiqueta, enMendoza = false;
-  try {
-    const r = await fetch(`${NOMINATIM}/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=14&addressdetails=1&accept-language=es`);
-    const d = await r.json();
-    enMendoza = d.address && d.address["ISO3166-2-lvl4"] === "AR-M";
-    nombreLugar = nombreLugar || d.display_name;
-  } catch (e) {
-    const m = cfg.mendoza; enMendoza = lat >= m.lat_min && lat <= m.lat_max && lon >= m.lon_min && lon <= m.lon_max;
-  }
-  if (!enMendoza) { mostrarUbic("Ese punto no está en la provincia de Mendoza. Elegí otro.", true); return; }
-  punto = { lat: +lat.toFixed(5), lon: +lon.toFixed(5) };
-  if (marcador) marcador.setLatLng([lat, lon]); else marcador = L.marker([lat, lon]).addTo(mapa);
-  dibujarZona(lat, lon);
-  mostrarUbic(`${nombreLugar || "Punto elegido"}<br><small>${punto.lat}, ${punto.lon} · el círculo es la zona cercana y la cuña, el margen hacia el oeste/suroeste.</small>`);
-  $("btnSuscribir").disabled = false;
-}
-
-function mostrarUbic(html, error) { $("ubic").innerHTML = html; $("ubic").style.color = error ? "var(--error)" : ""; }
-
-mapa.on("click", e => elegir(e.latlng.lat, e.latlng.lng));
-
-async function buscar() {
-  const q = $("buscar").value.trim(); if (!q) return;
-  const m = cfg.mendoza;
-  const url = `${NOMINATIM}/search?format=jsonv2&countrycodes=ar&bounded=1&limit=6&accept-language=es` +
-              `&viewbox=${m.lon_min},${m.lat_max},${m.lon_max},${m.lat_min}&q=${encodeURIComponent(q)}`;
-  $("resultados").innerHTML = "<li>Buscando…</li>";
-  try {
-    const lista = await (await fetch(url)).json();
-    $("resultados").innerHTML = lista.length ? "" : "<li>Sin resultados dentro de Mendoza.</li>";
-    lista.forEach(x => {
-      const li = document.createElement("li"); li.textContent = x.display_name;
-      li.onclick = () => { $("resultados").innerHTML = ""; mapa.setView([+x.lat, +x.lon], 13); elegir(+x.lat, +x.lon, x.display_name); };
-      $("resultados").appendChild(li);
-    });
-  } catch (e) { $("resultados").innerHTML = "<li>La búsqueda no respondió. Probá hacer clic en el mapa.</li>"; }
-}
-$("btnBuscar").onclick = buscar;
-$("buscar").addEventListener("keydown", e => { if (e.key === "Enter") buscar(); });
-
-$("btnGps").onclick = () => {
-  if (!navigator.geolocation) return mostrarUbic("Tu navegador no permite ubicar el dispositivo.", true);
-  mostrarUbic("Buscando tu ubicación…");
-  navigator.geolocation.getCurrentPosition(
-    p => { mapa.setView([p.coords.latitude, p.coords.longitude], 13); elegir(p.coords.latitude, p.coords.longitude, "Tu ubicación actual"); },
-    () => mostrarUbic("No pude obtener tu ubicación. Buscala o hacé clic en el mapa.", true),
-    { enableHighAccuracy: true, timeout: 10000 });
-};
-
-$("btnSuscribir").onclick = async () => {
-  const cuerpo = { ...punto, nombre: $("nombre").value.trim() || "Mi ubicación", ntfy_topic: $("topic").value.trim() };
-  $("btnSuscribir").disabled = true; $("msg").className = "msg"; $("msg").textContent = "Guardando…";
-  try {
-    const r = await fetch("/api/suscripciones", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || "No se pudo guardar.");
-    $("msg").className = "msg ok";
-    $("msg").innerHTML = `Listo. En la app ntfy suscribite al tema <code>${d.ntfy_topic}</code>
-      (o abrí <a href="https://ntfy.sh/${d.ntfy_topic}" target="_blank" rel="noopener">ntfy.sh/${d.ntfy_topic}</a>).<br>
-      Guardá tu código de baja: <code>${d.id}</code>`;
-  } catch (e) { $("msg").className = "msg error"; $("msg").textContent = e.message; $("btnSuscribir").disabled = false; }
-};
-
-$("btnBaja").onclick = async () => {
-  const id = $("codigoBaja").value.trim(); if (!id) return;
-  const r = await fetch("/api/suscripciones/" + encodeURIComponent(id), { method: "DELETE" });
-  $("msgBaja").className = "msg " + (r.ok ? "ok" : "error");
-  $("msgBaja").textContent = r.ok ? "Listo, ya no vas a recibir avisos." : "No encontré ese código.";
-};
-
-cargarRadar();
-</script>
+<script src="/app.js" defer></script>
 </body>
 </html>

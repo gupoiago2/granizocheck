@@ -35,6 +35,7 @@ import json
 import logging
 import math
 import os
+import re
 import sys
 import time
 from dataclasses import dataclass, field
@@ -467,25 +468,49 @@ def enviar_telegram(chats: list[str], titulo, cuerpo, png) -> bool:
     return ok
 
 
+TOPIC_NTFY = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# Gancho opcional: la app web lo usa para contar mensajes por día (tope de ntfy.sh)
+AL_ENVIAR_NTFY = None
+
+
+def servidor_ntfy() -> str:
+    servidor = os.environ.get("NTFY_SERVER", "https://ntfy.sh").strip().rstrip("/")
+    if not servidor.startswith("https://"):
+        raise ValueError("NTFY_SERVER tiene que usar https")
+    return servidor
+
+
 def enviar_ntfy(topic: str | None, titulo, cuerpo, png, prioridad: int, etiquetas: str) -> bool:
     if not topic:
         return False
-    servidor = os.environ.get("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
+    if not TOPIC_NTFY.match(topic):
+        log.error("Tema de ntfy inválido; no se envía")
+        return False
     headers = {}
     if os.environ.get("NTFY_TOKEN", "").strip():
         headers["Authorization"] = f"Bearer {os.environ['NTFY_TOKEN'].strip()}"
     # Parámetros por query string: UTF-8 sin problemas con tildes y emojis
     params = {"title": titulo, "message": cuerpo, "priority": str(prioridad), "tags": etiquetas}
+    if os.environ.get("APP_URL", "").startswith("https://"):
+        params["click"] = os.environ["APP_URL"]     # al tocar la notificación abre la app oficial
     try:
+        servidor = servidor_ntfy()
         if png:
             params["filename"] = "radar.png"
             r = requests.put(f"{servidor}/{topic}", data=png, params=params, headers=headers, timeout=20)
         else:
             r = requests.post(f"{servidor}/{topic}", params=params, headers=headers, timeout=20)
+        if r.status_code == 429:
+            log.error("ntfy rechazó el envío por límite de mensajes (429)")
         r.raise_for_status()
+        if AL_ENVIAR_NTFY:
+            try:
+                AL_ENVIAR_NTFY()
+            except Exception:
+                pass
         return True
     except Exception as e:
-        log.error("ntfy falló: %s", type(e).__name__)
+        log.error("ntfy falló: %s", type(e).__name__)   # sin URL: contiene el tema
         return False
 
 

@@ -50,9 +50,12 @@ El plan Hobby de Vercel solo permite crons una vez por día. Por eso el chequeo 
 | `CRON_SECRET` | sí | clave larga al azar, por ejemplo `openssl rand -hex 24` |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | sí | las crea Upstash |
 | `MAX_SUSCRIPCIONES` | no | tope de altas (por defecto 300) |
-| `NTFY_SERVER`, `NTFY_TOKEN` | no | solo si se usa un servidor ntfy propio |
+| `NTFY_SERVER`, `NTFY_TOKEN` | no | solo si se usa un servidor ntfy propio (tiene que ser https) |
+| `APP_URL` | no | URL https de la app; al tocar la notificación se abre ahí |
+| `ALTAS_POR_IP_HORA`, `BAJAS_POR_IP_HORA` | no | límite por conexión (5 y 20 por defecto) |
+| `NTFY_TOPE_DIARIO`, `NTFY_RESERVA_ALTAS` | no | cupo diario de ntfy.sh (250) y desde cuántos mensajes se frenan las altas (200) |
 
-4. **Deploy:** cada push a `main` despliega solo. Para probar, abrí `https://<tu-app>.vercel.app/api/check?clave=<CRON_SECRET>&forzar=1`. Tiene que responder `ok: true` y la hora del radar.
+4. **Deploy:** cada push a `main` despliega solo. Para probar: `curl -H "Authorization: Bearer <CRON_SECRET>" "https://<tu-app>.vercel.app/api/check?forzar=1"`. Tiene que responder `ok: true` y la hora del radar. La clave **solo** se acepta en la cabecera, nunca en la URL.
 5. **Cron externo** en [cron-job.org](https://cron-job.org) (gratis):
    - URL: `https://<tu-app>.vercel.app/api/check`
    - Cada 2 minutos, que es la frecuencia del radar. Cada 5 también sirve.
@@ -68,10 +71,20 @@ El plan Hobby de Vercel solo permite crons una vez por día. Por eso el chequeo 
 
 1. Instalar la app **ntfy** (Android o iOS).
 2. Entrar a la web y buscar la dirección. También se puede hacer clic en el mapa o usar el GPS. La búsqueda usa Nominatim (OpenStreetMap), limitada a Mendoza, y verifica que el punto esté en la provincia (`AR-M`) y dentro de la cobertura del radar. El extremo sur de Malargüe queda fuera.
-3. Poner un nombre al lugar y tocar *Suscribirme*. La web propone un tema de ntfy al azar.
+3. Poner un nombre al lugar y tocar *Suscribirme*. El servidor crea un tema de ntfy privado (`granizo-` + 32 caracteres al azar); no se puede elegir.
 4. En la app ntfy, suscribirse a ese tema. Llega un mensaje de confirmación con el **código de baja**.
 
 > El tema de ntfy funciona como contraseña: cualquiera que lo conozca puede leer los avisos. Por eso se genera al azar.
+
+## Seguridad
+
+- **Temas de ntfy:** en ntfy.sh gratis no hay temas con contraseña; quien conoce el nombre puede leer y publicar. Por eso el servidor genera temas de 128 bits al azar, que no se pueden adivinar, y no los muestra en ningún endpoint público.
+- **Mensajes:** no llevan datos personales más allá del nombre que puso la persona. Al tocar la notificación se abre `APP_URL`.
+- **Cupo de ntfy.sh:** cerca de 250 mensajes por día por IP de origen. `/api/salud` muestra `ntfy_hoy`; desde `NTFY_RESERVA_ALTAS` mensajes se frenan las altas para dejar el resto a las alertas, y el log avisa al 80 %.
+- **Abuso:** límite de altas y bajas por IP (la IP se guarda solo como hash y vence en una hora), máximo de suscripciones, pedidos de hasta 4 KB, nombre sin marcado.
+- **Navegador:** CSP sin scripts en línea, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy: no-referrer`, HSTS, Leaflet con SRI.
+- **Cron:** `CRON_SECRET` solo por cabecera `Authorization`, comparado en tiempo constante.
+- Si hace falta más: ntfy.sh Pro (temas reservados con token) o un servidor ntfy propio con `NTFY_SERVER` y `NTFY_TOKEN`.
 
 ## 4. Probar en la PC
 

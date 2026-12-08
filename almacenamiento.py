@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from pathlib import Path
 
 import requests
@@ -63,6 +64,13 @@ class RedisREST:
         plano = self._cmd("HGETALL", clave) or []
         return dict(zip(plano[0::2], plano[1::2]))
 
+    def incr(self, clave, segundos: int) -> int:
+        """Incrementa un contador; la primera vez le pone vencimiento."""
+        n = int(self._cmd("INCR", clave))
+        if n == 1:
+            self._cmd("EXPIRE", clave, segundos)
+        return n
+
 
 class ArchivoLocal:
     """Mismo contrato que RedisREST, guardado en un JSON (solo para desarrollo)."""
@@ -81,7 +89,10 @@ class ArchivoLocal:
         self.ruta.write_text(json.dumps(datos, indent=2), encoding="utf-8")
 
     def get(self, clave):
-        return self._leer().get(clave)
+        d = self._leer()
+        if d.get("_vence", {}).get(clave, float("inf")) < time.time():
+            return None
+        return d.get(clave)
 
     def set(self, clave, valor):
         with self._lock:
@@ -117,6 +128,15 @@ class ArchivoLocal:
     def hgetall(self, clave) -> dict:
         return self._leer().get(clave, {})
 
+    def incr(self, clave, segundos: int) -> int:
+        with self._lock:
+            d = self._leer()
+            vence = d.setdefault("_vence", {})
+            if vence.get(clave, 0) < time.time():
+                d[clave], vence[clave] = 0, time.time() + segundos
+            d[clave] += 1
+            self._escribir(d)
+            return d[clave]
 
 def conectar():
     url = os.environ.get("KV_REST_API_URL") or os.environ.get("UPSTASH_REDIS_REST_URL")

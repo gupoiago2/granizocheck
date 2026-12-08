@@ -2,14 +2,19 @@
 
   GET  /                          mapa para elegir la ubicación y suscribirse
   GET  /api/radar                 última imagen del radar y su georreferencia
-  POST /api/suscripciones         alta: {nombre, lat, lon, ntfy_topic}
+  POST /api/suscripciones         alta: {nombre, lat, lon}; el servidor crea el tema de ntfy
   DELETE /api/suscripciones/<id>  baja (el id es secreto, se entrega en el alta)
   GET|POST /api/check             un ciclo del monitor; lo llama el cron externo
-                                  con  Authorization: Bearer <CRON_SECRET>  o  ?clave=<CRON_SECRET>
-  GET  /api/salud                 último ciclo (sin datos personales)
+                                  con  Authorization: Bearer <CRON_SECRET>
+  GET  /api/salud                 último ciclo y mensajes ntfy del día (sin datos personales)
+
+Seguridad: temas de ntfy aleatorios de 128 bits generados acá, límite de altas y
+bajas por IP, tope diario de mensajes ntfy (el plan gratis de ntfy.sh corta
+cerca de 250 por día), cabeceras CSP y afines, y cuerpo de pedido acotado.
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import logging
@@ -31,15 +36,72 @@ log = logging.getLogger("granizo.app")
 
 AQUI = Path(__file__).resolve().parent
 app = Flask(__name__, static_folder=None)
+app.config["MAX_CONTENT_LENGTH"] = 4096        # los pedidos legítimos pesan unos 100 bytes
 
-TOPIC_VALIDO = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+ID_VALIDO = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 MAX_SUSCRIPCIONES = int(os.environ.get("MAX_SUSCRIPCIONES", "300"))
+ALTAS_POR_IP_HORA = int(os.environ.get("ALTAS_POR_IP_HORA", "5"))
+BAJAS_POR_IP_HORA = int(os.environ.get("BAJAS_POR_IP_HORA", "20"))
+NTFY_TOPE_DIARIO = int(os.environ.get("NTFY_TOPE_DIARIO", "250"))
+# Por encima de este número de mensajes en el día se frenan las altas, para que
+# lo que queda del cupo de ntfy.sh quede para las alertas.
+NTFY_RESERVA_ALTAS = int(os.environ.get("NTFY_RESERVA_ALTAS", "200"))
 CFG = mg.cargar_config(AQUI / "config.json")
 _cache_radar = {"t": 0.0, "datos": None}
 
 
+CSP = "; ".join([
+    "default-src 'self'",
+    "script-src 'self' https://unpkg.com",
+    "style-src 'self' 'unsafe-inline' https://unpkg.com",
+    "img-src 'self' data: https://*.tile.openstreetmap.org https://unpkg.com https://www2.contingencias.mendoza.gov.ar",
+    "connect-src 'self' https://nominatim.openstreetmap.org",
+    "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+])
+
+
+@app.after_request
+def cabeceras_seguridad(resp):
+    resp.headers.setdefault("Content-Security-Policy", CSP)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers.setdefault("Permissions-Policy", "geolocation=(self), camera=(), microphone=()")
+    resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    if request.path.startswith("/api/"):
+        resp.headers.setdefault("Cache-Control", "no-store")
+    return resp
+
+
 def _db():
-    return alm.conectar()
+    db = alm.conectar()
+    # Cuenta cada mensaje que sale por ntfy, por día UTC
+    mg.AL_ENVIAR_NTFY = lambda: db.incr(_clave_ntfy_hoy(), 2 * 86400)
+    return db
+
+
+def _clave_ntfy_hoy() -> str:
+    return "granizo:ntfy:" + datetime.now(timezone.utc).strftime("%Y%m%d")
+
+
+def _ntfy_hoy(db) -> int:
+    return int(db.get(_clave_ntfy_hoy()) or 0)
+
+
+def _ip() -> str:
+    # En Vercel, x-real-ip y x-forwarded-for los pone la plataforma
+    ip = request.headers.get("x-real-ip") or request.headers.get("x-forwarded-for", "").split(",")[0]
+    ip = ip.strip() or request.remote_addr or "?"
+    return hashlib.sha256(ip.encode()).hexdigest()[:16]      # no se guarda la IP en claro
+
+
+def _excede(db, accion: str, limite: int) -> bool:
+    hora = datetime.now(timezone.utc).strftime("%Y%m%d%H")
+    return db.incr(f"granizo:limite:{accion}:{_ip()}:{hora}", 3600) > limite
+
+
+def _demasiados():
+    return jsonify(error="Demasiados intentos desde tu conexión. Probá de nuevo en una hora."), 429
 
 
 def _vigias(db) -> list[mg.Vigia]:
@@ -60,9 +122,19 @@ def sin_almacenamiento(e):
     return jsonify(error="El servicio todavía no está configurado (falta la base de datos)."), 503
 
 
+@app.errorhandler(413)
+def muy_grande(e):
+    return jsonify(error="Pedido demasiado grande."), 413
+
+
 @app.get("/")
 def inicio():
     return send_from_directory(AQUI / "public", "index.html")
+
+
+@app.get("/app.js")
+def app_js():
+    return send_from_directory(AQUI / "public", "app.js", mimetype="text/javascript", max_age=300)
 
 
 @app.get("/api/radar")
@@ -96,15 +168,21 @@ def suscribir():
     problema = mg.validar_ubicacion(lat, lon)
     if problema:
         return jsonify(error=f"La ubicación {problema}."), 400
-    topic = str(d.get("ntfy_topic", "")).strip()
-    if not TOPIC_VALIDO.match(topic):
-        return jsonify(error="El tema de ntfy debe tener entre 8 y 64 letras, números, - o _."), 400
-    nombre = re.sub(r"\s+", " ", str(d.get("nombre", "")).strip())[:40] or "Mi ubicación"
+    # Solo texto común: sin caracteres de control ni marcado
+    nombre = re.sub(r"[^\w .,()/-]", "", str(d.get("nombre") or ""), flags=re.UNICODE)
+    nombre = re.sub(r"\s+", " ", nombre).strip()[:40] or "Mi ubicación"
 
     db = _db()
+    if _excede(db, "alta", ALTAS_POR_IP_HORA):
+        return _demasiados()
     if db.hlen(alm.CLAVE_SUSCRIPCIONES) >= MAX_SUSCRIPCIONES:
         return jsonify(error="Se alcanzó el máximo de suscripciones de esta prueba."), 503
-    sid = secrets.token_urlsafe(12)
+    if _ntfy_hoy(db) >= NTFY_RESERVA_ALTAS:
+        return jsonify(error="Hoy no se aceptan más altas para no agotar el cupo de avisos. Probá mañana."), 503
+    # El tema lo genera el servidor: 128 bits al azar, imposible de adivinar.
+    # Cualquiera que conozca un tema de ntfy.sh puede leerlo y publicar en él.
+    topic = "granizo-" + secrets.token_hex(16)
+    sid = secrets.token_urlsafe(18)
     db.hset(alm.CLAVE_SUSCRIPCIONES, sid, json.dumps(
         {"nombre": nombre, "lat": round(lat, 5), "lon": round(lon, 5), "ntfy_topic": topic,
          "alta": datetime.now(timezone.utc).isoformat()}))
@@ -118,7 +196,10 @@ def suscribir():
 
 @app.delete("/api/suscripciones/<sid>")
 def baja(sid):
-    if not _db().hdel(alm.CLAVE_SUSCRIPCIONES, sid):
+    db = _db()
+    if _excede(db, "baja", BAJAS_POR_IP_HORA):
+        return _demasiados()
+    if not ID_VALIDO.match(sid) or not db.hdel(alm.CLAVE_SUSCRIPCIONES, sid):
         return jsonify(error="No encontré esa suscripción."), 404
     return jsonify(ok=True)
 
@@ -127,8 +208,9 @@ def _autorizado() -> bool:
     secreto = os.environ.get("CRON_SECRET", "")
     if not secreto:
         return False
-    dado = request.headers.get("Authorization", "").removeprefix("Bearer ").strip() or request.args.get("clave", "")
-    return hmac.compare_digest(dado, secreto)
+    # Solo por cabecera: un ?clave= en la URL queda en logs e historiales
+    dado = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+    return hmac.compare_digest(dado.encode(), secreto.encode())
 
 
 @app.route("/api/check", methods=["GET", "POST"])
@@ -154,6 +236,9 @@ def check():
                    "en_alerta": sum(1 for u in resumen["ubicaciones"] if u["nivel"] > 0),
                    "sin_cambios": resumen["sin_cambios"], "error": resumen["error"]}
         db.set(alm.CLAVE_RESUMEN, json.dumps(publico))
+        hoy = _ntfy_hoy(db)
+        if hoy >= NTFY_TOPE_DIARIO * 0.8:
+            log.warning("ntfy: %d mensajes hoy, cerca del tope diario de %d", hoy, NTFY_TOPE_DIARIO)
         return jsonify(ok=True, **publico)
     finally:
         db.soltar_candado("granizo:candado")
@@ -161,8 +246,12 @@ def check():
 
 @app.get("/api/salud")
 def salud():
-    texto = _db().get(alm.CLAVE_RESUMEN)
-    return jsonify(json.loads(texto) if texto else {"momento": None})
+    db = _db()
+    texto = db.get(alm.CLAVE_RESUMEN)
+    datos = json.loads(texto) if texto else {"momento": None}
+    hoy = _ntfy_hoy(db)
+    datos["ntfy_hoy"] = {"mensajes": hoy, "tope": NTFY_TOPE_DIARIO, "cerca_del_tope": hoy >= NTFY_TOPE_DIARIO * 0.8}
+    return jsonify(datos)
 
 
 if __name__ == "__main__":
