@@ -1,0 +1,232 @@
+"""Pruebas con imágenes sintéticas que imitan las capas del radar interactivo
+(PNG 500x700 RGBA, fondo transparente) y latest.gif. Correr: python -m pytest pruebas -q"""
+import io
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+RAIZ = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RAIZ))
+import monitor_granizo as mg  # noqa: E402
+
+# Chacras de Coria, Luján de Cuyo
+LAT, LON = -32.9863, -68.8822
+DBZ = {d: c for d, c in mg.PALETA_DBZ_PNG}
+GRAN = {d: c for d, c in mg.PALETA_GRANIZO}
+
+
+def vigia():
+    return mg.Vigia("Casa", LAT, LON, ntfy_topic="granizo-prueba-123")
+
+
+def cfg():
+    return mg.cargar_config(RAIZ / "config.json")
+
+
+def lienzo():
+    return np.zeros((700, 500, 4), np.uint8)
+
+
+def punto_a(km, rumbo_grados):
+    """Píxel ubicado a `km` kilómetros de la casa en la dirección `rumbo_grados`."""
+    import math
+    lat = LAT + km * math.cos(math.radians(rumbo_grados)) / 110.94
+    lon = LON + km * math.sin(math.radians(rumbo_grados)) / (111.32 * math.cos(math.radians(LAT)))
+    return mg.latlon_a_px(lat, lon)
+
+
+def mancha(a, centro, r, color):
+    x, y = centro
+    yy, xx = np.ogrid[:700, :500]
+    a[(xx - x) ** 2 + (yy - y) ** 2 <= r * r] = (*color, 255)
+
+
+def png(a) -> bytes:
+    buf = io.BytesIO()
+    Image.fromarray(a, "RGBA").save(buf, "PNG")
+    return buf.getvalue()
+
+
+def capas(dbz, granizo=None):
+    return mg.capas_desde_png(png(dbz), png(granizo) if granizo is not None else None, None, cfg(), "prueba")
+
+
+# --- geometría -------------------------------------------------------------
+def test_proyeccion_ida_y_vuelta():
+    x, y = mg.latlon_a_px(LAT, LON)
+    assert mg.px_a_latlon(x, y) == pytest.approx((LAT, LON), abs=1e-9)
+    assert 0 < x < 500 and 0 < y < 700
+
+
+def test_un_pixel_es_cerca_de_un_km():
+    x, y = mg.latlon_a_px(LAT, LON)
+    assert mg.distancia_km(LAT, LON, *mg.px_a_latlon(x + 1, y)) == pytest.approx(1.0, abs=0.1)
+
+
+@pytest.mark.parametrize("lat,lon,ok", [
+    (-32.89, -68.84, True),     # Ciudad de Mendoza
+    (-34.61, -68.33, True),     # San Rafael
+    (-31.54, -68.53, False),    # San Juan
+    (-33.30, -66.34, False),    # San Luis
+    (-37.20, -69.80, False),    # sur de Malargüe: fuera de la imagen del radar
+])
+def test_validar_ubicacion(lat, lon, ok):
+    assert (mg.validar_ubicacion(lat, lon) is None) == ok
+
+
+# --- niveles ---------------------------------------------------------------
+def test_cielo_limpio():
+    assert mg.analizar(capas(lienzo()), vigia(), cfg()).nivel == 0
+
+
+def test_fucsia_y_violeta_no_alertan():
+    a = lienzo()
+    mancha(a, punto_a(0, 0), 8, DBZ[39])
+    mancha(a, punto_a(0, 0), 4, DBZ[36])
+    assert mg.analizar(capas(a), vigia(), cfg()).nivel == 0
+
+
+def test_nivel1_amarillo_al_oeste_suroeste():
+    a = lienzo()
+    mancha(a, punto_a(30, 245), 3, DBZ[51])      # 30 km al OSO, dentro de la cuña
+    r = mg.analizar(capas(a), vigia(), cfg())
+    assert r.nivel == 1
+    assert mg.cardinal(r.nucleos[0].rumbo) in ("OSO", "SO", "O")
+    assert 25 < r.nucleos[0].distancia_km < 31
+
+
+def test_misma_celda_al_este_no_cuenta():
+    a = lienzo()
+    mancha(a, punto_a(30, 90), 3, DBZ[51])
+    assert mg.analizar(capas(a), vigia(), cfg()).nivel == 0
+
+
+def test_nivel2_por_reflectividad():
+    a = lienzo()
+    mancha(a, punto_a(5, 0), 4, DBZ[51])
+    mancha(a, punto_a(5, 0), 2, DBZ[60])
+    r = mg.analizar(capas(a), vigia(), cfg())
+    assert r.nivel == 2 and r.dbz_max == 60
+
+
+def test_nivel2_por_probabilidad_de_granizo():
+    a, g = lienzo(), lienzo()
+    mancha(a, punto_a(8, 220), 3, DBZ[45])        # reflectividad no alcanza
+    mancha(g, punto_a(8, 220), 2, GRAN[80])
+    r = mg.analizar(capas(a, g), vigia(), cfg())
+    assert r.nivel == 2 and r.granizo_max == 80
+    titulo, cuerpo = mg.texto_alerta(r, vigia(), capas(a, g))
+    assert "CRÍTICA" in titulo and "Probabilidad de granizo 80%" in cuerpo
+
+
+def test_pixeles_sueltos_se_filtran():
+    a = lienzo()
+    x, y = mg.latlon_a_px(LAT, LON)
+    for k in range(5):
+        a[int(y) - 6 + 3 * k, int(x) + 2 * k] = (*DBZ[60], 255)
+    assert mg.analizar(capas(a), vigia(), cfg()).nivel == 0
+
+
+def test_respaldo_gif_detecta_nucleo():
+    # núcleo rojo en el GIF donde corresponde a la casa según la relación GIF->PNG
+    x, y = mg.latlon_a_px(LAT, LON)
+    gx = round(mg.GIF_B[0] + (x - mg.GIF_A[0]) / mg.GIF_ESCALA[0])
+    gy = round(mg.GIF_B[1] + (y - mg.GIF_A[1]) / mg.GIF_ESCALA[1])
+    gif = np.zeros((842, 707, 3), np.uint8)
+    yy, xx = np.ogrid[:842, :707]
+    gif[(xx - gx) ** 2 + (yy - gy) ** 2 <= 16] = (253, 52, 28)
+    gif[60:600, 565:590] = (255, 253, 1)          # números amarillos del eje
+    buf = io.BytesIO()
+    Image.fromarray(gif).save(buf, "GIF")
+    r = mg.analizar(mg.capas_desde_gif(buf.getvalue(), cfg()), vigia(), cfg())
+    assert r.nivel == 2
+
+
+# --- cooldown y ciclo completo ----------------------------------------------
+def test_cooldown_escalada_y_fin():
+    c = cfg()
+    t0 = datetime(2026, 12, 8, 18, 0, tzinfo=timezone.utc)
+    ev = dict(mg.ESTADO_VIGIA)
+    assert mg.decidir(1, ev, c, t0) == "alerta"
+    ev.update(nivel_activo=1, ultima_alerta=t0.isoformat(), ultimo_eco=t0.isoformat())
+    assert mg.decidir(1, ev, c, t0 + timedelta(minutes=10)) is None
+    assert mg.decidir(2, ev, c, t0 + timedelta(minutes=10)) == "alerta"
+    assert mg.decidir(1, ev, c, t0 + timedelta(minutes=46)) == "alerta"
+    assert mg.decidir(0, ev, c, t0 + timedelta(minutes=20)) is None
+    assert mg.decidir(0, ev, c, t0 + timedelta(minutes=31)) == "fin"
+
+
+def test_procesar_no_repite_y_olvida_bajas(monkeypatch):
+    enviados = []
+    monkeypatch.setattr(mg, "enviar_ntfy", lambda *a, **k: enviados.append(a) or True)
+    a = lienzo()
+    mancha(a, punto_a(3, 0), 3, DBZ[60])
+    c = capas(a)
+    estado = {}
+    mg.procesar(cfg(), [vigia()], estado, lambda: c)
+    assert len(enviados) == 1 and enviados[0][0] == "granizo-prueba-123"
+    assert enviados[0][3] is not None                  # va con imagen
+    mg.procesar(cfg(), [vigia()], estado, lambda: c, forzar=True)
+    assert len(enviados) == 1                          # cooldown
+    mg.procesar(cfg(), [], estado, lambda: c, forzar=True)
+    assert estado["vigias"] == {}                      # baja: se olvida su estado
+
+
+def test_aviso_sin_datos_una_sola_vez(monkeypatch):
+    enviados = []
+    monkeypatch.setattr(mg, "enviar_ntfy", lambda *a, **k: enviados.append(a[1]) or True)
+    estado = {}
+
+    def falla():
+        raise RuntimeError("caído")
+    for _ in range(8):
+        mg.procesar(cfg(), [vigia()], estado, falla)
+    assert enviados.count("⚠️ Monitor de granizo sin datos") == 1
+
+
+# --- app web -----------------------------------------------------------------
+@pytest.fixture
+def cliente(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCHIVO_DATOS_LOCAL", str(tmp_path / "datos.json"))
+    monkeypatch.setenv("CRON_SECRET", "secreto-de-prueba")
+    for v in ("KV_REST_API_URL", "UPSTASH_REDIS_REST_URL"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setattr(mg, "enviar_ntfy", lambda *a, **k: True)
+    import app as aplicacion
+    return aplicacion.app.test_client()
+
+
+def test_alta_valida_y_baja(cliente):
+    r = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "nombre": "Casa",
+                                                 "ntfy_topic": "granizo-mza-abc123"})
+    assert r.status_code == 201
+    sid = r.get_json()["id"]
+    assert cliente.delete(f"/api/suscripciones/{sid}").status_code == 200
+    assert cliente.delete(f"/api/suscripciones/{sid}").status_code == 404
+
+
+@pytest.mark.parametrize("cuerpo", [
+    {"lat": -31.54, "lon": -68.53, "ntfy_topic": "granizo-mza-abc123"},   # San Juan
+    {"lat": LAT, "lon": LON, "ntfy_topic": "corto"},
+    {"lat": "x", "lon": LON, "ntfy_topic": "granizo-mza-abc123"},
+])
+def test_alta_invalida(cliente, cuerpo):
+    assert cliente.post("/api/suscripciones", json=cuerpo).status_code == 400
+
+
+def test_check_exige_clave(cliente, monkeypatch):
+    assert cliente.get("/api/check").status_code == 401
+    assert cliente.get("/api/check?clave=otra").status_code == 401
+    cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "ntfy_topic": "granizo-mza-abc123"})
+    a = lienzo()
+    mancha(a, punto_a(3, 0), 3, DBZ[60])
+    monkeypatch.setattr(mg, "descargar", lambda c: capas(a))
+    r = cliente.get("/api/check", headers={"Authorization": "Bearer secreto-de-prueba"})
+    assert r.status_code == 200 and r.get_json()["en_alerta"] == 1
+    salud = cliente.get("/api/salud").get_json()
+    assert salud["suscripciones"] == 1 and "lat" not in json.dumps(salud)

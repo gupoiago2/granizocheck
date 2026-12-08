@@ -1,0 +1,92 @@
+# Monitor de granizo – Mendoza
+
+App que vigila el radar de la Dirección de Agricultura y Contingencias Climáticas (DACC) y manda alertas de granizo por **ntfy** a cada persona suscripta. Cada persona elige su ubicación en un mapa, siempre dentro de Mendoza.
+
+```
+app.py              app Flask para Vercel (mapa, suscripciones, /api/check)
+monitor_granizo.py  análisis del radar, niveles, cooldown, notificaciones (también se usa por línea de comandos)
+almacenamiento.py   Upstash Redis (en Vercel) o un archivo JSON (en la PC)
+public/index.html   mapa para elegir la ubicación (Leaflet + búsqueda Nominatim)
+config.json         umbrales y tamaño de la zona
+vercel.json, requirements.txt, .python-version
+pruebas/            python -m pytest pruebas -q
+```
+
+## 1. Fuentes del radar
+
+| Fuente | Uso | Detalle |
+|---|---|---|
+| Radar interactivo DACC: `radar/web/file_list.json` + `AAAAMMDD/HHMMSS_dbz.png` y `_granizo.png` | **principal** | Cada 2 min. PNG de 500 × 700 px georreferenciados (~1 km/px), sin textos ni marca de agua. Incluye la capa **probabilidad de granizo** de la DACC. |
+| `radar/latest.gif` DACC | respaldo automático | Mismo servidor. Se reproyecta de forma aproximada (error de ~3 km). |
+| Mosaico SMN `estaticos.smn.gob.ar/vmsr/radar/COMP_CEN_ZH_CMAX_AAAAMMDD_HHMM00Z.png` | respaldo externo, **pendiente** | Otro servidor (SMN), público. Pero sale cada 10 min con ~30 min de atraso, tiene menos resolución y hay que calibrar colores y coordenadas. |
+
+**Niveles**, por ubicación:
+
+| Nivel | Reflectividad | o probabilidad de granizo (DACC) |
+|---|---|---|
+| 1, preventiva | núcleo de ≥ 48 dBZ (dorado, amarillo, salmón) | ≥ 50 % |
+| 2, crítica | núcleo de ≥ 57 dBZ (naranja-rojo, rojo, gris) | ≥ 70 % |
+
+En la escala de la DACC, el fucsia y el violeta son 36–42 dBZ, es decir lluvia moderada. **No disparan alertas.** Para que un núcleo cuente, tiene que ser un grupo de píxeles: 10 en nivel 1, 4 en nivel 2 y 3 en la capa de granizo. Así se filtran el ruido y los ecos sueltos de la montaña.
+
+**Zona de cada ubicación:** un círculo de 15 km, más 30 km extra en una cuña entre el SSO y el ONO (190°–290°), que es de donde suelen venir las tormentas. Se ajusta en `config.json`.
+
+**Avisos:**
+- Si sube el nivel, avisa al instante.
+- Si se mantiene, repite cada 45 min (nivel 1) o cada 20 min (nivel 2).
+- Después de 30 min sin núcleos, manda "fin de alerta".
+- Si el radar no responde en 6 consultas seguidas o la imagen tiene más de 20 min, manda un único aviso.
+
+## 2. Despliegue en Vercel (plan gratis)
+
+El plan Hobby de Vercel solo permite crons una vez por día. Por eso el chequeo lo dispara un cron externo gratuito.
+
+1. **Repositorio:** subir estos archivos a la raíz de `gupoiago2/granizocheck`. Vercel detecta Flask por `requirements.txt` y usa `app.py`.
+2. **Upstash Redis:** en Vercel, *Storage → Marketplace → Upstash (Redis) → Create* y conectarlo al proyecto. Esto crea `KV_REST_API_URL` y `KV_REST_API_TOKEN`. El plan gratis alcanza de sobra.
+3. **Variables de entorno** (*Settings → Environment Variables*):
+
+| Variable | Obligatoria | Valor |
+|---|---|---|
+| `CRON_SECRET` | sí | clave larga al azar, por ejemplo `openssl rand -hex 24` |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | sí | las crea Upstash |
+| `MAX_SUSCRIPCIONES` | no | tope de altas (por defecto 300) |
+| `NTFY_SERVER`, `NTFY_TOKEN` | no | solo si se usa un servidor ntfy propio |
+
+4. **Deploy:** cada push a `main` despliega solo. Para probar, abrí `https://<tu-app>.vercel.app/api/check?clave=<CRON_SECRET>&forzar=1`. Tiene que responder `ok: true` y la hora del radar.
+5. **Cron externo** en [cron-job.org](https://cron-job.org) (gratis):
+   - URL: `https://<tu-app>.vercel.app/api/check`
+   - Cada 2 minutos, que es la frecuencia del radar. Cada 5 también sirve.
+   - En *Advanced → Headers*: `Authorization: Bearer <CRON_SECRET>`.
+   - Timeout de 60 s.
+   - Activá el aviso por mail cuando falle.
+
+`GET /api/salud` muestra el último ciclo: hora del radar, fuente, cantidad de suscripciones y cuántas están en alerta. No muestra ubicaciones.
+
+**Consumo:** cada chequeo baja 2 PNG chicos (~30 KB) y tarda pocos segundos. 720 llamadas por día entran en el plan gratis de Vercel y de Upstash. A confirmar con el uso real en el panel de Vercel.
+
+## 3. Suscribirse (usuario final)
+
+1. Instalar la app **ntfy** (Android o iOS).
+2. Entrar a la web y buscar la dirección. También se puede hacer clic en el mapa o usar el GPS. La búsqueda usa Nominatim (OpenStreetMap), limitada a Mendoza, y verifica que el punto esté en la provincia (`AR-M`) y dentro de la cobertura del radar. El extremo sur de Malargüe queda fuera.
+3. Poner un nombre al lugar y tocar *Suscribirme*. La web propone un tema de ntfy al azar.
+4. En la app ntfy, suscribirse a ese tema. Llega un mensaje de confirmación con el **código de baja**.
+
+> El tema de ntfy funciona como contraseña: cualquiera que lo conozca puede leer los avisos. Por eso se genera al azar.
+
+## 4. Probar en la PC
+
+```bash
+pip install -r requirements.txt pytest
+python -m pytest pruebas -q              # 23 pruebas
+CRON_SECRET=x flask --app app run         # http://localhost:5000 (guarda en estado/datos_locales.json)
+# monitor solo, sin web:
+VIGIA_LAT=-32.9863 VIGIA_LON=-68.8822 NTFY_TOPIC=mi-tema python monitor_granizo.py --sin-enviar --forzar
+```
+
+## 5. Pendientes y supuestos
+
+- **Respaldo SMN:** falta calibrar la barra de colores y la georreferencia.
+- **Telegram:** el código ya existe (`TELEGRAM_BOT_TOKEN`), pero falta el alta por usuario. Queda para el final, como se pidió.
+- Los umbrales (48/57 dBZ, 50/70 %) son un punto de partida. Hay que ajustarlos con tormentas reales.
+- Nominatim pide un uso moderado (1 búsqueda por segundo). Para una app con mucho tráfico conviene un geocodificador propio o pago. Georef (datos.gob.ar) estaba caído cuando se probó.
+- La imagen que llega con la alerta muestra el radar y la zona, sin el mapa de fondo.

@@ -1,0 +1,7 @@
+__pycache__/
+.pytest_cache/
+estado/
+.vercel
+.env*
+*.png
+!public/*.png

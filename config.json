@@ -1,0 +1,19 @@
+{
+  "_nota": "Valores no secretos. Las ubicaciones van en VIGIA_LAT/VIGIA_LON o VIGIAS (Secrets). Ver GUIA.md.",
+  "radio_km": 15,
+  "margen_aguas_arriba_km": 30,
+  "sector_desde_grados": 190,
+  "sector_hasta_grados": 290,
+  "nivel1_dbz": 48,
+  "nivel2_dbz": 57,
+  "nivel1_granizo": 50,
+  "nivel2_granizo": 70,
+  "min_px_dbz_nivel1": 10,
+  "min_px_dbz_nivel2": 4,
+  "min_px_granizo": 3,
+  "cooldown_nivel1_min": 45,
+  "cooldown_nivel2_min": 20,
+  "aviso_fin_tras_min": 30,
+  "imagen_vieja_min": 20,
+  "fallos_para_avisar": 6
+}
