@@ -152,14 +152,16 @@ function dibujarZona(lat, lon) {
 }
 
 async function elegir(lat, lon, etiqueta) {
-  $("msg").textContent = ""; $("btnSuscribir").disabled = true;
+  $("msg").textContent = ""; punto = null;
   if (cfg && !dentroDe(cfg.limites, lat, lon)) { mostrarUbic("Ese punto queda fuera de la cobertura del radar.", true); return; }
   mostrarUbic("Verificando que esté en Mendoza…");
   let nombreLugar = etiqueta, enMendoza = false;
   try {
     const r = await fetch(`${NOMINATIM}/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=14&addressdetails=1&accept-language=es`);
     const d = await r.json();
-    enMendoza = d.address && d.address["ISO3166-2-lvl4"] === "AR-M";
+    const iso = d.address && d.address["ISO3166-2-lvl4"];
+    const m = cfg.mendoza;
+    enMendoza = iso ? iso === "AR-M" : (lat >= m.lat_min && lat <= m.lat_max && lon >= m.lon_min && lon <= m.lon_max);
     nombreLugar = nombreLugar || d.display_name;
   } catch (e) {
     const m = cfg.mendoza; enMendoza = lat >= m.lat_min && lat <= m.lat_max && lon >= m.lon_min && lon <= m.lon_max;
@@ -281,6 +283,11 @@ async function suscripcionPush() {
 $("btnSuscribir").onclick = async () => {
   const quierePush = $("canalPush").checked, quiereNtfy = $("canalNtfy").checked;
   const m = $("msg");
+  if (!punto) {
+    m.className = "msg error"; m.textContent = "Primero elegí tu lugar: buscalo, usá tu ubicación o tocá el mapa.";
+    $("buscar").scrollIntoView({ behavior: "smooth", block: "center" }); $("buscar").focus({ preventScroll: true });
+    return;
+  }
   if (!quierePush && !quiereNtfy) { m.className = "msg error"; m.textContent = "Elegí al menos una forma de recibir los avisos."; return; }
   const cuerpo = { ...punto, nombre: $("nombre").value.trim() || "Mi ubicación", ntfy: quiereNtfy };
   $("btnSuscribir").disabled = true; m.className = "msg"; m.textContent = quierePush ? "Pidiendo permiso…" : "Guardando…";
