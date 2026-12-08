@@ -54,6 +54,12 @@ def _vigias(db) -> list[mg.Vigia]:
     return vigias
 
 
+@app.errorhandler(alm.SinAlmacenamiento)
+def sin_almacenamiento(e):
+    log.error("%s", e)
+    return jsonify(error="El servicio todavía no está configurado (falta la base de datos)."), 503
+
+
 @app.get("/")
 def inicio():
     return send_from_directory(AQUI / "public", "index.html")

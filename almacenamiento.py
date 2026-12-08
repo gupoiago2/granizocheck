@@ -19,6 +19,10 @@ CLAVE_ESTADO = "granizo:estado"                  # string JSON
 CLAVE_RESUMEN = "granizo:ultimo_resumen"
 
 
+class SinAlmacenamiento(RuntimeError):
+    pass
+
+
 class RedisREST:
     def __init__(self, url: str, token: str):
         self.url, self.headers = url.rstrip("/"), {"Authorization": f"Bearer {token}"}
@@ -119,4 +123,7 @@ def conectar():
     token = os.environ.get("KV_REST_API_TOKEN") or os.environ.get("UPSTASH_REDIS_REST_TOKEN")
     if url and token:
         return RedisREST(url, token)
+    if os.environ.get("VERCEL"):
+        # En Vercel el disco no persiste: sin Redis no hay dónde guardar
+        raise SinAlmacenamiento("Falta conectar Upstash Redis al proyecto (KV_REST_API_URL / KV_REST_API_TOKEN).")
     return ArchivoLocal(Path(os.environ.get("ARCHIVO_DATOS_LOCAL", "estado/datos_locales.json")))

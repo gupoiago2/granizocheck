@@ -230,3 +230,9 @@ def test_check_exige_clave(cliente, monkeypatch):
     assert r.status_code == 200 and r.get_json()["en_alerta"] == 1
     salud = cliente.get("/api/salud").get_json()
     assert salud["suscripciones"] == 1 and "lat" not in json.dumps(salud)
+
+
+def test_en_vercel_sin_redis_responde_503(cliente, monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    r = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "ntfy_topic": "granizo-mza-abc123"})
+    assert r.status_code == 503
