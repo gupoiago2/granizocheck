@@ -229,7 +229,7 @@ def app_js():
 def radar():
     if time.time() - _cache_radar["t"] > 60 or not _cache_radar["datos"]:
         datos = {"limites": [[mg.LAT_S, mg.LON_O], [mg.LAT_N, mg.LON_E]],
-                 "mendoza": mg.MENDOZA, "dbz": None, "granizo": None, "hora": None,
+                 "mendoza": mg.MENDOZA, "dbz": None, "granizo": None, "granizo_dia": None, "zonas_granizo": None, "hora": None,
                  "radio_km": CFG["radio_km"], "margen_km": CFG["margen_aguas_arriba_km"],
                  "sector": [CFG["sector_desde_grados"], CFG["sector_hasta_grados"]]}
         try:
@@ -239,6 +239,14 @@ def radar():
             datos["dbz"] = f"{mg.BASE_WEB}/{dia}/{hhmmss}_dbz.png"
             if f"{hhmmss}_granizo.png" in idx[dia]:
                 datos["granizo"] = f"{mg.BASE_WEB}/{dia}/{hhmmss}_granizo.png"
+                try:
+                    png = requests.get(datos["granizo"], timeout=10)
+                    png.raise_for_status()
+                    datos["zonas_granizo"] = mg.zonas_granizo(png.content, CFG)[:30]
+                except Exception as e:
+                    log.warning("No pude leer la capa de granizo: %s", type(e).__name__)
+            if f"{hhmmss}_granizo_manga.png" in idx[dia]:
+                datos["granizo_dia"] = f"{mg.BASE_WEB}/{dia}/{hhmmss}_granizo_manga.png"
             datos["hora"] = datetime.strptime(dia + hhmmss, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc).isoformat()
         except Exception as e:
             log.warning("No pude leer el índice del radar: %s", e)

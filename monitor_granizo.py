@@ -285,6 +285,25 @@ def capas_desde_png(dbz_png: bytes, granizo_png: bytes | None, hora, cfg, fuente
     return Capas(dbz, gran, hora, fuente, img, firma)
 
 
+def zonas_granizo(granizo_png: bytes, cfg: dict, minimo_px: int = 1) -> list[dict]:
+    """Agrupa los píxeles con probabilidad de granizo en zonas para marcarlas en el mapa
+    (en la imagen suelen ser pocos píxeles y a simple vista no se ven)."""
+    from scipy import ndimage
+    g = valores_por_color(np.asarray(Image.open(io.BytesIO(granizo_png)).convert("RGBA")),
+                          PALETA_GRANIZO, cfg.get("tolerancia_color", 30))
+    etiquetas, n = ndimage.label(ndimage.binary_dilation(g > 0, iterations=3))
+    zonas = []
+    for i in range(1, n + 1):
+        m = (etiquetas == i) & (g > 0)
+        if m.sum() < minimo_px:
+            continue
+        ys, xs = np.nonzero(m)
+        lat, lon = px_a_latlon(float(xs.mean()) + 0.5, float(ys.mean()) + 0.5, g.shape[1], g.shape[0])
+        zonas.append({"lat": round(lat, 4), "lon": round(lon, 4), "prob": int(g[m].max()),
+                      "km2": int(m.sum())})
+    return sorted(zonas, key=lambda z: -z["prob"])
+
+
 def capas_desde_gif(contenido: bytes, cfg) -> Capas:
     """Respaldo: latest.gif reproyectado de forma aproximada a la grilla del PNG."""
     gif = np.asarray(Image.open(io.BytesIO(contenido)).convert("RGB"))

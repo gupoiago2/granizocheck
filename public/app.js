@@ -24,7 +24,7 @@ async function cargarRadar() {
     if (!cfg) $("horaRadar").textContent = "No pude cargar el radar. Reintento en 2 minutos.";
     return;
   }
-  const primeraVez = !cfg, cambio = !cfg || cfg.dbz !== nuevo.dbz || cfg.granizo !== nuevo.granizo;
+  const primeraVez = !cfg, cambio = !cfg || cfg.dbz !== nuevo.dbz || cfg.granizo !== nuevo.granizo || cfg.granizo_dia !== nuevo.granizo_dia;
   cfg = nuevo;
   if (primeraVez) {
     const m = cfg.mendoza;
@@ -42,19 +42,60 @@ function mostrarHora() {
     (min > 20 ? " El radar está demorado." : "");
 }
 
+const ESCALAS = {
+  dbz: [["#007000", "20"], ["#1c47e8", "35"], ["#c80f86", "39"], ["#d2883b", "45"], ["#fefa03", "51"],
+        ["#fe5f05", "57"], ["#fd341c", "60"], ["#808080", "65+"]],
+  granizo: [["#006400", "50 %"], ["#9acd32", "60 %"], ["#ff7f50", "70 %"], ["#ff4500", "80 %"], ["#ff0000", "90 %"]],
+};
+ESCALAS.dia = ESCALAS.granizo;
+const BOTONES = { dbz: "capaDbz", granizo: "capaGranizo", dia: "capaDia" };
+const COLOR_PROB = (p) => (ESCALAS.granizo.filter(([, t]) => parseInt(t) <= p).pop() || ESCALAS.granizo[0])[0];
+let marcasGranizo = null;
+
+function pintarEscala() {
+  const caja = $("escala");
+  caja.replaceChildren(...ESCALAS[tipoCapa].map(([c, t]) => {
+    const s = document.createElement("span"); s.style.background = c; s.textContent = t; return s;
+  }));
+}
+
+function pintarZonas() {
+  if (marcasGranizo) { mapa.removeLayer(marcasGranizo); marcasGranizo = null; }
+  const est = $("estadoCapa");
+  est.hidden = tipoCapa === "dbz";
+  if (tipoCapa === "dia") {
+    est.textContent = "Muestra todo lo que tuvo probabilidad de granizo desde las 8 de la mañana (día operativo de la DACC).";
+    return;
+  }
+  if (tipoCapa !== "granizo") return;
+  const zonas = cfg.zonas_granizo;
+  if (!cfg.granizo) { est.textContent = "La DACC no publicó la capa de probabilidad de granizo para esta imagen."; return; }
+  if (!zonas) { est.textContent = "Probabilidad de granizo de la DACC. Las zonas suelen ser chicas: acercá el mapa para verlas."; return; }
+  if (!zonas.length) { est.textContent = "Sin probabilidad de granizo en este momento. El mapa queda vacío hasta que la DACC detecte riesgo."; return; }
+  marcasGranizo = L.layerGroup(zonas.map((z) => L.circleMarker([z.lat, z.lon], {
+    radius: 14, color: COLOR_PROB(z.prob), weight: 3, fill: false, bubblingMouseEvents: false,
+  }).bindTooltip(`Granizo probable: hasta ${z.prob} % (${z.km2} km²)`))).addTo(mapa);
+  const max = Math.max(...zonas.map((z) => z.prob));
+  est.textContent = `${zonas.length} ${zonas.length === 1 ? "zona" : "zonas"} con probabilidad de granizo (máx. ${max} %), marcadas con un círculo. Tocá un círculo para ver el detalle.`;
+}
+
 function pintarCapa() {
-  const url = tipoCapa === "dbz" ? cfg.dbz : cfg.granizo;
-  $("capaDbz").setAttribute("aria-pressed", tipoCapa === "dbz");
-  $("capaGranizo").setAttribute("aria-pressed", tipoCapa === "granizo");
+  const url = { dbz: cfg.dbz, granizo: cfg.granizo, dia: cfg.granizo_dia }[tipoCapa];
+  for (const [t, id] of Object.entries(BOTONES)) $(id).setAttribute("aria-pressed", tipoCapa === t);
+  pintarEscala();
+  pintarZonas();
   if (!url) {
     if (capa) { mapa.removeLayer(capa); capa = null; }
-    $("horaRadar").textContent = "El radar no está disponible en este momento."; return;
+    if (!cfg.dbz) $("horaRadar").textContent = "El radar no está disponible en este momento.";
+    else mostrarHora();
+    return;
   }
+  const opacidad = tipoCapa === "dbz" ? 0.75 : 0.9;
   // Se precarga la imagen nueva y recién ahí se cambia, para que el mapa no parpadee
   const img = new Image();
   img.onload = () => {
-    if (capa) capa.setUrl(url).setBounds(L.latLngBounds(cfg.limites));
-    else capa = L.imageOverlay(url, cfg.limites, { opacity: 0.75, interactive: false }).addTo(mapa);
+    if (capa) capa.setUrl(url).setBounds(L.latLngBounds(cfg.limites)).setOpacity(opacidad);
+    else capa = L.imageOverlay(url, cfg.limites, { opacity: opacidad, interactive: false }).addTo(mapa);
     mostrarHora();
   };
   img.onerror = () => mostrarHora();
@@ -65,8 +106,7 @@ setInterval(() => { if (!document.hidden) cargarRadar(); else mostrarHora(); }, 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && Date.now() - ultimaConsulta > 60000) cargarRadar();
 });
-$("capaDbz").onclick = () => { tipoCapa = "dbz"; pintarCapa(); };
-$("capaGranizo").onclick = () => { tipoCapa = "granizo"; pintarCapa(); };
+for (const [t, id] of Object.entries(BOTONES)) $(id).onclick = () => { tipoCapa = t; if (cfg) pintarCapa(); };
 
 function destino(lat, lon, km, rumbo) {
   const R = 6371, d = km / R, b = rumbo * Math.PI / 180, p1 = lat * Math.PI / 180, l1 = lon * Math.PI / 180;

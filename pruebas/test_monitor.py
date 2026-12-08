@@ -581,3 +581,16 @@ def test_alta_solo_push_y_vencida(cliente, monkeypatch):
     aplicacion._quitar_push(db, subs, v)
     assert db.hlen("granizo:suscripciones") == 0
     assert cliente.get("/api/push/clave").get_json()["publica"] == publica
+
+
+def test_zonas_granizo_agrupa_y_vacia():
+    import io
+    from PIL import Image
+    a = np.zeros((700, 500, 4), np.uint8)
+    a[300:303, 200:203] = (255, 0, 0, 255)
+    a[500:502, 100:102] = (154, 205, 50, 255)
+    b = io.BytesIO(); Image.fromarray(a).save(b, "PNG")
+    z = mg.zonas_granizo(b.getvalue(), mg.CONFIG_POR_DEFECTO)
+    assert [x["prob"] for x in z] == [90, 60] and z[0]["km2"] == 9
+    a[:] = 0; b = io.BytesIO(); Image.fromarray(a).save(b, "PNG")
+    assert mg.zonas_granizo(b.getvalue(), mg.CONFIG_POR_DEFECTO) == []

@@ -75,6 +75,11 @@
   code { background:var(--hueco); padding:1px 6px; border-radius:5px; word-break:break-all; font-size:13px; }
   .leyenda { font-size:13px; color:var(--suave); }
   .capas { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  button.ancho { width:100%; }
+  .segmento button { white-space:nowrap; }
+  .escala { display:flex; margin-top:10px; border-radius:6px; overflow:hidden; font-size:11px; font-weight:600; }
+  .escala span { flex:1; padding:3px 0; text-align:center; color:#fff; text-shadow:0 0 2px rgba(0,0,0,.6); }
+  .estado { margin:8px 0 0; padding:8px 10px; border-radius:8px; background:var(--hueco); color:var(--tinta); }
   .titulo { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
 
   button.info { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; min-height:18px;
@@ -140,7 +145,7 @@
       <button id="btnBuscar" class="sec">Buscar lugar</button>
     </div>
     <ul id="resultados"></ul>
-    <div class="fila" style="margin-top:8px"><button id="btnGps" class="sec">📍 Usar mi ubicación</button></div>
+    <button id="btnGps" class="sec ancho" style="margin-top:8px">📍 Usar mi ubicación</button>
     <div class="ubic" id="ubic">También podés hacer clic en el mapa.</div>
 
     <label for="nombre">Nombre del lugar <button type="button" class="info" aria-label="Ayuda" data-ayuda="Un nombre corto para reconocer el aviso, por ejemplo Casa o Finca norte. Aparece en el título de cada notificación.">i</button></label>
@@ -175,7 +180,9 @@
     <section>
     <h2>Capa del radar</h2>
     <div class="leyenda">
-      <div class="capas"><div class="segmento" role="group" aria-label="Capa del radar"><button id="capaDbz" type="button" aria-pressed="true">Reflectividad</button><button id="capaGranizo" type="button" aria-pressed="false">Prob. granizo</button></div><button type="button" class="info" aria-label="Ayuda" data-ayuda="Reflectividad: intensidad de la lluvia; amarillo y naranja (48 dBZ o más) es tormenta fuerte, rojo (57 o más) puede traer granizo. Prob. granizo: estimación de la DACC, de verde (50 %) a rojo (90 % o más). La imagen se actualiza sola cada 2 minutos.">i</button></div>
+      <div class="capas"><div class="segmento" role="group" aria-label="Capa del radar"><button id="capaDbz" type="button" aria-pressed="true">Reflectividad</button><button id="capaGranizo" type="button" aria-pressed="false">Prob. granizo</button><button id="capaDia" type="button" aria-pressed="false">Granizo del día</button></div><button type="button" class="info" aria-label="Ayuda" data-ayuda="Reflectividad: intensidad de la lluvia; amarillo y naranja (48 dBZ o más) es tormenta fuerte, rojo (57 o más) puede traer granizo. Prob. granizo: estimación de la DACC ahora mismo, de verde (50 %) a rojo (90 % o más); las zonas suelen ser chicas, por eso las marcamos con un círculo. Granizo del día: todo lo que tuvo probabilidad de granizo desde las 8 de la mañana. La imagen se actualiza sola cada 2 minutos.">i</button></div>
+      <div id="escala" class="escala" aria-hidden="true"></div>
+      <p id="estadoCapa" class="estado" hidden></p>
       <p id="horaRadar"></p>
     </div>
     </section>
