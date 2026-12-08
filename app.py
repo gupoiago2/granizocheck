@@ -141,7 +141,10 @@ def check():
     try:
         vigias = _vigias(db)
         if not vigias:
-            return jsonify(ok=True, omitido="No hay suscripciones"), 200
+            publico = {"momento": datetime.now(timezone.utc).isoformat(), "suscripciones": 0,
+                       "omitido": "No hay suscripciones"}
+            db.set(alm.CLAVE_RESUMEN, json.dumps(publico))
+            return jsonify(ok=True, **publico), 200
         estado = json.loads(db.get(alm.CLAVE_ESTADO) or "{}")
         forzar = request.args.get("forzar") == "1"
         resumen = mg.procesar(CFG, vigias, estado, lambda: mg.descargar(CFG), forzar=forzar)
