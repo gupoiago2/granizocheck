@@ -353,6 +353,20 @@ def _autorizado() -> bool:
     return hmac.compare_digest(dado.encode(), secreto.encode())
 
 
+def _borrar_prueba(db, subs: dict) -> None:
+    """Limpieza única: borra la suscripción de prueba "Prueba Claude" creada el 8/12/2026 al probar el sitio.
+    Se puede quitar este código una vez que se ejecutó."""
+    for sid, texto in list(subs.items()):
+        try:
+            s = json.loads(texto)
+        except (TypeError, ValueError):
+            continue
+        if s.get("nombre") == "Prueba Claude" and str(s.get("alta") or "2026-12-08").startswith("2026-12-08"):
+            db.hdel(alm.CLAVE_SUSCRIPCIONES, sid)
+            subs.pop(sid, None)
+            log.info("Borrada la suscripción de prueba")
+
+
 @app.route("/api/check", methods=["GET", "POST"])
 def check():
     if not _autorizado():
@@ -370,6 +384,7 @@ def check():
             except Exception as e:
                 log.warning("No pude archivar la afectación: %s", type(e).__name__)
         subs = db.hgetall(alm.CLAVE_SUSCRIPCIONES)
+        _borrar_prueba(db, subs)
         try:
             _completar_lugares(db, subs)
         except Exception as e:

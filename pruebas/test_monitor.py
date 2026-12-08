@@ -594,3 +594,15 @@ def test_zonas_granizo_agrupa_y_vacia():
     assert [x["prob"] for x in z] == [90, 60] and z[0]["km2"] == 9
     a[:] = 0; b = io.BytesIO(); Image.fromarray(a).save(b, "PNG")
     assert mg.zonas_granizo(b.getvalue(), mg.CONFIG_POR_DEFECTO) == []
+
+
+def test_borra_solo_la_suscripcion_de_prueba():
+    import app as aplicacion
+    class Db:
+        def __init__(self): self.borrados = []
+        def hdel(self, clave, campo): self.borrados.append(campo)
+    subs = {"a": json.dumps({"nombre": "Prueba Claude", "alta": "2026-12-08T15:00:00+00:00"}),
+            "b": json.dumps({"nombre": "Prueba Claude", "alta": "2026-12-09T15:00:00+00:00"}),
+            "c": json.dumps({"nombre": "Casa", "alta": "2026-12-08T15:00:00+00:00"})}
+    db = Db(); aplicacion._borrar_prueba(db, subs)
+    assert db.borrados == ["a"] and set(subs) == {"b", "c"}
