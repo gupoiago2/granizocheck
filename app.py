@@ -3,6 +3,7 @@
   GET  /                          mapa para elegir la ubicación y suscribirse
   GET  /api/radar                 última imagen del radar y su georreferencia
   POST /api/suscripciones         alta: {nombre, lat, lon}; el servidor crea el tema de ntfy
+  GET  /api/suscripciones/<id>    lugar e historial de avisos de esa suscripción
   DELETE /api/suscripciones/<id>  baja (el id es secreto, se entrega en el alta)
   GET|POST /api/check             un ciclo del monitor; lo llama el cron externo
                                   con  Authorization: Bearer <CRON_SECRET>
@@ -194,6 +195,22 @@ def suscribir():
     return jsonify(id=sid, ntfy_topic=topic, confirmacion_enviada=enviado), 201
 
 
+@app.get("/api/suscripciones/<sid>")
+def ver_suscripcion(sid):
+    db = _db()
+    if _excede(db, "consulta", BAJAS_POR_IP_HORA * 3):
+        return _demasiados()
+    texto = db.hget(alm.CLAVE_SUSCRIPCIONES, sid) if ID_VALIDO.match(sid) else None
+    if not texto:
+        return jsonify(error="No encontré esa suscripción."), 404
+    s = json.loads(texto)
+    v = mg.Vigia(nombre=s["nombre"], lat=float(s["lat"]), lon=float(s["lon"]))
+    ev = json.loads(db.get(alm.CLAVE_ESTADO) or "{}").get("vigias", {}).get(v.clave, {})
+    return jsonify(nombre=s["nombre"], lat=s["lat"], lon=s["lon"], alta=s.get("alta"),
+                   nivel_activo=ev.get("nivel_activo", 0),
+                   historial=list(reversed(ev.get("historial") or [])))
+
+
 @app.delete("/api/suscripciones/<sid>")
 def baja(sid):
     db = _db()
@@ -234,6 +251,8 @@ def check():
         publico = {"momento": datetime.now(timezone.utc).isoformat(), "hora_radar": resumen["hora_radar"],
                    "fuente": resumen["fuente"], "suscripciones": len(vigias),
                    "en_alerta": sum(1 for u in resumen["ubicaciones"] if u["nivel"] > 0),
+                   "en_camino": sum(1 for u in resumen["ubicaciones"] if u.get("llegada_min")),
+                   "celdas_seguidas": resumen.get("celdas_seguidas"), "rayos_region": resumen.get("rayos"),
                    "sin_cambios": resumen["sin_cambios"], "error": resumen["error"]}
         db.set(alm.CLAVE_RESUMEN, json.dumps(publico))
         hoy = _ntfy_hoy(db)

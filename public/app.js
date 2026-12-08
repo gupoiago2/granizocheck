@@ -169,10 +169,36 @@ $("btnSuscribir").onclick = async () => {
   } catch (e) { $("msg").className = "msg error"; $("msg").textContent = e.message; $("btnSuscribir").disabled = false; }
 };
 
+const TIPOS = {
+  alerta: (h) => h.nivel === 2 ? "🔴 Alerta crítica de granizo" : "🟠 Alerta preventiva de tormenta",
+  anticipada: (h) => `⏱️ Tormenta en camino (llegada estimada en ${h.llegada_min} min)`,
+  fin: () => "🟢 Fin de alerta",
+};
+
+$("btnHistorial").onclick = async () => {
+  const id = $("codigoBaja").value.trim(); if (!id) return;
+  const lista = $("historial"); lista.replaceChildren();
+  const r = await fetch("/api/suscripciones/" + encodeURIComponent(id), { cache: "no-store" });
+  const d = await r.json().catch(() => ({}));
+  $("msgBaja").className = "msg " + (r.ok ? "ok" : "error");
+  if (!r.ok) { $("msgBaja").textContent = r.status === 429 ? "Demasiados intentos. Probá en una hora." : "No encontré ese código."; return; }
+  $("msgBaja").textContent = `${d.nombre}: ` + (d.nivel_activo ? "alerta vigente." : "sin alerta vigente.") +
+    (d.historial.length ? "" : " Todavía no hubo avisos.");
+  for (const h of d.historial) {
+    const det = [h.dbz_max ? `${h.dbz_max} dBZ` : "", h.granizo_max ? `granizo ${h.granizo_max}%` : "",
+                 h.rayos ? `${h.rayos} rayos` : "", h.vel_kmh ? `${h.vel_kmh} km/h` : ""].filter(Boolean).join(" · ");
+    const cuando = new Date(h.momento).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Argentina/Mendoza" });
+    const li = el("li", (TIPOS[h.tipo] || (() => h.tipo))(h));
+    li.appendChild(el("small", cuando + (det ? " · " + det : "")));
+    lista.appendChild(li);
+  }
+};
+
 $("btnBaja").onclick = async () => {
   const id = $("codigoBaja").value.trim(); if (!id) return;
   const r = await fetch("/api/suscripciones/" + encodeURIComponent(id), { method: "DELETE" });
   $("msgBaja").className = "msg " + (r.ok ? "ok" : "error");
+  $("historial").replaceChildren();
   $("msgBaja").textContent = r.ok ? "Listo, ya no vas a recibir avisos." : (r.status === 429 ? "Demasiados intentos. Probá en una hora." : "No encontré ese código.");
 };
 

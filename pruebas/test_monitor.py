@@ -149,17 +149,17 @@ def test_respaldo_gif_detecta_nucleo():
 
 
 # --- cooldown y ciclo completo ----------------------------------------------
-def test_cooldown_escalada_y_fin():
+def test_escalada_recordatorio_y_fin():
     c = cfg()
     t0 = datetime(2026, 12, 8, 18, 0, tzinfo=timezone.utc)
     ev = dict(mg.ESTADO_VIGIA)
     assert mg.decidir(1, ev, c, t0) == "alerta"
     ev.update(nivel_activo=1, ultima_alerta=t0.isoformat(), ultimo_eco=t0.isoformat())
-    assert mg.decidir(1, ev, c, t0 + timedelta(minutes=10)) is None
-    assert mg.decidir(2, ev, c, t0 + timedelta(minutes=10)) == "alerta"
-    assert mg.decidir(1, ev, c, t0 + timedelta(minutes=46)) == "alerta"
-    assert mg.decidir(0, ev, c, t0 + timedelta(minutes=20)) is None
-    assert mg.decidir(0, ev, c, t0 + timedelta(minutes=31)) == "fin"
+    assert mg.decidir(1, ev, c, t0 + timedelta(minutes=46)) is None     # sigue igual: no repite
+    assert mg.decidir(2, ev, c, t0 + timedelta(minutes=10)) == "alerta"   # escalada
+    assert mg.decidir(1, ev, c, t0 + timedelta(minutes=91)) == "alerta"   # recordatorio
+    assert mg.decidir(0, ev, c, t0 + timedelta(minutes=40)) is None
+    assert mg.decidir(0, ev, c, t0 + timedelta(minutes=46)) == "fin"
 
 
 def test_procesar_no_repite_y_olvida_bajas(monkeypatch):
@@ -168,12 +168,14 @@ def test_procesar_no_repite_y_olvida_bajas(monkeypatch):
     a = lienzo()
     mancha(a, punto_a(3, 0), 3, DBZ[60])
     c = capas(a)
+    c.previa = capas(a)
     estado = {}
     mg.procesar(cfg(), [vigia()], estado, lambda: c)
     assert len(enviados) == 1 and enviados[0][0] == "granizo-prueba-123"
     assert enviados[0][3] is not None                  # va con imagen
     mg.procesar(cfg(), [vigia()], estado, lambda: c, forzar=True)
-    assert len(enviados) == 1                          # cooldown
+    assert len(enviados) == 1                          # alerta vigente: no repite
+    assert estado["vigias"][vigia().clave]["historial"][-1]["tipo"] == "alerta"
     mg.procesar(cfg(), [], estado, lambda: c, forzar=True)
     assert estado["vigias"] == {}                      # baja: se olvida su estado
 
@@ -225,7 +227,11 @@ def test_check_exige_clave(cliente, monkeypatch):
     cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "ntfy_topic": "granizo-mza-abc123"})
     a = lienzo()
     mancha(a, punto_a(3, 0), 3, DBZ[60])
-    monkeypatch.setattr(mg, "descargar", lambda c: capas(a))
+    def con_previa(c):
+        x = capas(a)
+        x.previa = capas(a)
+        return x
+    monkeypatch.setattr(mg, "descargar", con_previa)
     r = cliente.get("/api/check", headers={"Authorization": "Bearer secreto-de-prueba"})
     assert r.status_code == 200 and r.get_json()["en_alerta"] == 1
     salud = cliente.get("/api/salud").get_json()
@@ -294,3 +300,104 @@ def test_ntfy_rechaza_tema_y_servidor_inseguros(monkeypatch):
     monkeypatch.setenv("NTFY_SERVER", "http://ntfy.example")
     assert mg.enviar_ntfy("granizo-abc", "t", "c", None, 3, "x") is False
     assert llamados == []
+
+
+# --- mejoras: ecos fijos, persistencia, trayectoria, rayos, historial ---------
+def test_ecos_fijos_se_borran():
+    a = lienzo()
+    for x, y in mg.ECOS_FIJOS[:5]:
+        a[y, x] = (*DBZ[60], 255)
+    c = capas(a)
+    mg.borrar_ecos_fijos(c)
+    assert c.dbz.max() == 0
+
+
+def test_persistencia_espera_segunda_imagen(monkeypatch):
+    enviados = []
+    monkeypatch.setattr(mg, "enviar_ntfy", lambda *a, **k: enviados.append(a[1]) or True)
+    a = lienzo()
+    mancha(a, punto_a(3, 0), 3, DBZ[60])
+    vacia = capas(lienzo())
+    c = capas(a)
+    c.previa = vacia
+    estado = {}
+    mg.procesar(cfg(), [vigia()], estado, lambda: c)
+    assert enviados == []                              # un solo cuadro: espera
+    c2 = capas(a)
+    c2.previa = capas(a)
+    mg.procesar(cfg(), [vigia()], estado, lambda: c2, forzar=True)
+    assert len(enviados) == 1
+
+
+def test_trayectoria_estima_llegada(monkeypatch):
+    """Celda a 40 km al SO que en 6 min avanzó 4 km hacia el NE (40 km/h): llega en ~50 min."""
+    enviados = []
+    monkeypatch.setattr(mg, "enviar_ntfy", lambda *a, **k: enviados.append((a[1], a[2])) or True)
+    t = datetime(2026, 12, 8, 19, 0, tzinfo=timezone.utc)
+    antes, ahora = lienzo(), lienzo()
+    mancha(antes, punto_a(44, 225), 4, DBZ[57])
+    mancha(ahora, punto_a(40, 225), 4, DBZ[57])
+    c, p = capas(ahora), capas(antes)
+    c.hora, p.hora, c.previa = t, t - timedelta(minutes=6), p
+    cel = mg.seguir(mg.celdas(c, cfg()), mg.celdas(p, cfg()), 6, cfg())
+    assert len(cel) == 1 and 30 < cel[0].vel_kmh < 50 and 20 < cel[0].hacia < 70
+    _, eta = mg.anticipar(vigia(), cel, cfg())
+    assert 40 < eta < 60
+    # Fuera de la zona vigilada (más de 45 km), a 60 km/h: aviso anticipado, no alerta
+    ahora2, antes2 = lienzo(), lienzo()
+    mancha(ahora2, punto_a(50, 225), 4, DBZ[57])
+    mancha(antes2, punto_a(56, 225), 4, DBZ[57])
+    c3, p3 = capas(ahora2), capas(antes2)
+    c3.hora, p3.hora, c3.previa = t, t - timedelta(minutes=6), p3
+    resumen = mg.procesar(cfg(), [vigia()], {}, lambda: c3)
+    assert resumen["ubicaciones"][0]["accion"] == "anticipada"
+    assert enviados[-1][0].startswith("⏱️") and "Llegaría" in enviados[-1][1]
+
+
+def test_celda_que_se_aleja_no_anticipa():
+    t = datetime(2026, 12, 8, 19, 0, tzinfo=timezone.utc)
+    antes, ahora = lienzo(), lienzo()
+    mancha(antes, punto_a(36, 225), 4, DBZ[57])
+    mancha(ahora, punto_a(40, 225), 4, DBZ[57])
+    c, p = capas(ahora), capas(antes)
+    cel = mg.seguir(mg.celdas(c, cfg()), mg.celdas(p, cfg()), 6, cfg())
+    assert mg.anticipar(vigia(), cel, cfg()) is None
+
+
+def test_rayos_suman_senal():
+    c = capas(lienzo())
+    c.rayos = [(LAT + 0.01 * i, LON) for i in range(10)]
+    r = mg.analizar(c, vigia(), cfg())
+    assert r.nivel == 1 and r.rayos_cerca == 10
+    titulo, cuerpo = mg.texto_alerta(r, vigia(), c)
+    assert "rayo" in cuerpo
+
+
+def test_aviso_de_vuelta_de_datos(monkeypatch):
+    enviados = []
+    monkeypatch.setattr(mg, "enviar_ntfy", lambda *a, **k: enviados.append(a[1]) or True)
+    estado = {}
+
+    def falla():
+        raise RuntimeError("caído")
+    for _ in range(6):
+        mg.procesar(cfg(), [vigia()], estado, falla)
+    mg.procesar(cfg(), [vigia()], estado, lambda: capas(lienzo()))
+    assert enviados[-1].startswith("✅")
+
+
+def test_historial_por_suscripcion(cliente, monkeypatch):
+    r = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "nombre": "Casa"})
+    sid = r.get_json()["id"]
+    a = lienzo()
+    mancha(a, punto_a(3, 0), 3, DBZ[60])
+
+    def con_previa(c):
+        x = capas(a)
+        x.previa = capas(a)
+        return x
+    monkeypatch.setattr(mg, "descargar", con_previa)
+    cliente.get("/api/check", headers={"Authorization": "Bearer secreto-de-prueba"})
+    h = cliente.get(f"/api/suscripciones/{sid}").get_json()
+    assert h["nombre"] == "Casa" and h["historial"][0]["tipo"] == "alerta" and h["nivel_activo"] == 2
+    assert cliente.get("/api/suscripciones/inexistente123").status_code == 404

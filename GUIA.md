@@ -4,7 +4,7 @@ App que vigila el radar de la Dirección de Agricultura y Contingencias Climáti
 
 ```
 app.py              app Flask para Vercel (mapa, suscripciones, /api/check)
-monitor_granizo.py  análisis del radar, niveles, cooldown, notificaciones (también se usa por línea de comandos)
+monitor_granizo.py  análisis del radar, niveles, trayectoria, rayos, avisos (también se usa por línea de comandos)
 almacenamiento.py   Upstash Redis (en Vercel) o un archivo JSON (en la PC)
 public/index.html   mapa para elegir la ubicación (Leaflet + búsqueda Nominatim)
 config.json         umbrales y tamaño de la zona
@@ -31,11 +31,23 @@ En la escala de la DACC, el fucsia y el violeta son 36–42 dBZ, es decir lluvia
 
 **Zona de cada ubicación:** un círculo de 15 km, más 30 km extra en una cuña entre el SSO y el ONO (190°–290°), que es de donde suelen venir las tormentas. Se ajusta en `config.json`.
 
+**Ecos fijos:** 28 píxeles que marcan 48+ dBZ aun sin tormenta (medido el 07 y 08/12 de 02 a 12 h) se borran antes de analizar (`ECOS_FIJOS`).
+
+**Persistencia:** un nivel cuenta solo si también se ve en la imagen de ~6 min antes (o en la consulta anterior). Evita avisos por un cuadro suelto.
+
 **Avisos:**
 - Si sube el nivel, avisa al instante.
-- Si se mantiene, repite cada 45 min (nivel 1) o cada 20 min (nivel 2).
-- Después de 30 min sin núcleos, manda "fin de alerta".
-- Si el radar no responde en 6 consultas seguidas o la imagen tiene más de 20 min, manda un único aviso.
+- Si se mantiene igual, solo un recordatorio cada 90 min.
+- Después de 45 min sin núcleos, manda "fin de alerta".
+- Si el radar no responde en 6 consultas seguidas o la imagen tiene más de 20 min, manda un único aviso, y otro cuando vuelve.
+
+Calibración con la tarde del 08/12/2026 (15 a 21 UTC, 186 imágenes, 441 puntos del norte de Mendoza): con la lógica anterior un punto afectado recibía 5,4 alertas de media (máx. 12); con la actual, 1,8 (máx. 4). Falta contrastar con reportes reales de granizo.
+
+**Trayectoria:** cada celda de 48+ dBZ se compara con la imagen previa para estimar velocidad y rumbo. Si una celda llegaría a la ubicación en 60 min o menos, sale un aviso "⏱️ Tormenta en camino" con la hora estimada (como mucho uno cada 45 min), y las alertas normales suman la llegada estimada. El 08/12 las tormentas iban hacia el E a ~27 km/h; el 61 % de las llegadas estimadas se cumplieron.
+
+**Rayos:** se leen los rayos GLM del visor de la DACC (últimos ~5 min). Se informan en la alerta, y 8 o más rayos a menos de 15 km disparan nivel 1 aunque el radar no marque núcleo.
+
+**Historial:** con el código de baja, la página muestra los últimos 30 avisos de esa ubicación (`GET /api/suscripciones/<código>`).
 
 ## 2. Despliegue en Vercel (plan gratis)
 
@@ -100,6 +112,7 @@ VIGIA_LAT=-32.9863 VIGIA_LON=-68.8822 NTFY_TOPIC=mi-tema python monitor_granizo.
 
 - **Respaldo SMN:** falta calibrar la barra de colores y la georreferencia.
 - **Telegram:** el código ya existe (`TELEGRAM_BOT_TOKEN`), pero falta el alta por usuario. Queda para el final, como se pidió.
-- Los umbrales (48/57 dBZ, 50/70 %) son un punto de partida. Hay que ajustarlos con tormentas reales.
+- Los umbrales (48/57 dBZ, 50/70 %) se calibraron en frecuencia de avisos, no contra granizo observado. La capa de probabilidad de granizo de la DACC marca 90 % en muchos núcleos y es la que más dispara el nivel 2.
+- **Sur de Mendoza** (al sur de 36,2°S) sigue sin cobertura: el radar de la DACC no llega. La opción es el mosaico del SMN, que llega con ~30 min de atraso y falta georreferenciar.
 - Nominatim pide un uso moderado (1 búsqueda por segundo). Para una app con mucho tráfico conviene un geocodificador propio o pago. Georef (datos.gob.ar) estaba caído cuando se probó.
 - La imagen que llega con la alerta muestra el radar y la zona, sin el mapa de fondo.

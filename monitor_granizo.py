@@ -54,6 +54,15 @@ HORA_ARG = timezone(timedelta(hours=-3))  # Argentina no usa horario de verano
 
 BASE_WEB = "https://www2.contingencias.mendoza.gov.ar/radar/web"
 URL_GIF = "https://www2.contingencias.mendoza.gov.ar/radar/latest.gif"
+URL_RAYOS = "https://www2.contingencias.mendoza.gov.ar/rayos/rayos.json"   # GLM, últimos ~5 min
+
+# Píxeles (x, y) del PNG con 48+ dBZ en 30 % o más de las imágenes sin tormenta
+# (07 y 08/12/2026, 02 a 12 h de Argentina): ecos fijos de terreno. Se borran con
+# un margen de 1 px antes de analizar.
+ECOS_FIJOS = [(176, 234), (169, 242), (167, 323), (103, 344), (104, 346), (106, 357), (83, 375),
+              (84, 375), (83, 378), (86, 385), (87, 385), (92, 388), (79, 393), (80, 394), (81, 396),
+              (130, 432), (133, 438), (112, 440), (109, 444), (133, 452), (134, 454), (110, 490),
+              (112, 504), (112, 505), (112, 506), (112, 507), (68, 534), (68, 535)]
 
 # ---------------------------------------------------------------------------
 # Georreferencia del radar interactivo (copiada del visor: L.imageOverlay en
@@ -94,8 +103,17 @@ CONFIG_POR_DEFECTO = {
     "nivel1_dbz": 48, "nivel2_dbz": 57,
     "nivel1_granizo": 50, "nivel2_granizo": 70,
     "min_px_dbz_nivel1": 10, "min_px_dbz_nivel2": 4, "min_px_granizo": 3,
-    "cooldown_nivel1_min": 45, "cooldown_nivel2_min": 20,
-    "aviso_fin_tras_min": 30,
+    # Calibrado con la tarde del 08/12/2026: sin persistencia y con repetición
+    # cada 45/20 min un punto recibía 5,4 alertas en 6 h (máx. 12); así, 1,8 (máx. 4).
+    "persistencia": True,           # el nivel tiene que verse también en la imagen anterior
+    "repetir_si_sigue_min": 90,     # recordatorio si la tormenta sigue al mismo nivel
+    "aviso_fin_tras_min": 45,
+    "filtrar_ecos_fijos": True,
+    # Trayectoria
+    "anticipar_hasta_min": 60, "anticipar_vel_min_kmh": 5, "anticipar_vel_max_kmh": 100,
+    "anticipar_repetir_min": 45, "imagen_previa_min": 6,
+    # Rayos (GLM)
+    "rayos_radio_km": 15, "rayos_nivel1": 8,
     "imagen_vieja_min": 20,
     "fallos_para_avisar": 6,        # consultas fallidas seguidas -> "monitor sin datos"
     "timeout_s": 20, "reintentos": 3,
@@ -211,6 +229,16 @@ class Capas:
     fuente: str
     imagen: Image.Image        # reflectividad, para el recorte de la notificación
     firma: str
+    previa: "Capas | None" = None                 # imagen de unos minutos antes (persistencia y movimiento)
+    rayos: list[tuple[float, float]] | None = None  # (lat, lon) de los últimos ~5 min; None = sin dato
+
+
+def borrar_ecos_fijos(capas: Capas) -> None:
+    for arr in (capas.dbz, capas.granizo):
+        if arr is None:
+            continue
+        for x, y in ECOS_FIJOS:
+            arr[max(0, y - 1):y + 2, max(0, x - 1):x + 2] = 0
 
 
 def valores_por_color(pix: np.ndarray, paleta, tolerancia: float) -> np.ndarray:
@@ -282,22 +310,55 @@ def descargar(cfg) -> Capas:
         horas = sorted({f[:6] for f in indice[dia] if f.endswith("_dbz.png") and f[:6].isdigit()})
         hhmmss = horas[-1]
         hora = datetime.strptime(dia + hhmmss, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
-        dbz = _get(s, f"{BASE_WEB}/{dia}/{hhmmss}_dbz.png", cfg).content
-        gran = None
-        if f"{hhmmss}_granizo.png" in indice[dia]:
-            try:
-                gran = _get(s, f"{BASE_WEB}/{dia}/{hhmmss}_granizo.png", cfg).content
-            except Exception as e:
-                log.warning("Sin capa de granizo: %s", e)
-        log.info("Radar interactivo %s UTC%s", hora.strftime("%d/%m %H:%M"), "" if gran else " (sin capa de granizo)")
-        return capas_desde_png(dbz, gran, hora, cfg, "radar interactivo")
+        capas = _bajar_png(s, indice, dia, hhmmss, hora, cfg)
+        log.info("Radar interactivo %s UTC%s", hora.strftime("%d/%m %H:%M"),
+                 "" if capas.granizo is not None else " (sin capa de granizo)")
+        # Imagen previa (~6 min antes) para persistencia y movimiento de las tormentas
+        try:
+            todas = sorted({(d, f[:6]) for d in indice for f in indice[d] if f.endswith("_dbz.png") and f[:6].isdigit()})
+            candidatas = []
+            for d, h in todas:
+                t = datetime.strptime(d + h, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+                edad = (hora - t).total_seconds() / 60
+                if 4 <= edad <= 12:
+                    candidatas.append((abs(edad - cfg["imagen_previa_min"]), d, h, t))
+            if candidatas:
+                _, d, h, t = min(candidatas)
+                capas.previa = _bajar_png(s, indice, d, h, t, cfg)
+        except Exception as e:
+            log.warning("Sin imagen previa: %s", e)
     except Exception as e:
         log.warning("Radar interactivo no disponible (%s); uso latest.gif", e)
-    r = _get(s, URL_GIF, cfg)
-    capas = capas_desde_gif(r.content, cfg)
-    if r.headers.get("Last-Modified"):
-        capas.hora = parsedate_to_datetime(r.headers["Last-Modified"])
+        r = _get(s, URL_GIF, cfg)
+        capas = capas_desde_gif(r.content, cfg)
+        if r.headers.get("Last-Modified"):
+            capas.hora = parsedate_to_datetime(r.headers["Last-Modified"])
+    capas.rayos = descargar_rayos(s, cfg)
     return capas
+
+
+def _bajar_png(s, indice, dia, hhmmss, hora, cfg) -> Capas:
+    dbz = _get(s, f"{BASE_WEB}/{dia}/{hhmmss}_dbz.png", cfg).content
+    gran = None
+    if f"{hhmmss}_granizo.png" in indice[dia]:
+        try:
+            gran = _get(s, f"{BASE_WEB}/{dia}/{hhmmss}_granizo.png", cfg).content
+        except Exception as e:
+            log.warning("Sin capa de granizo: %s", e)
+    return capas_desde_png(dbz, gran, hora, cfg, "radar interactivo")
+
+
+def descargar_rayos(s, cfg) -> list[tuple[float, float]] | None:
+    """Rayos GLM del visor de la DACC. Si falla, None (no frena el ciclo)."""
+    try:
+        r = s.get(URL_RAYOS, timeout=10)
+        r.raise_for_status()
+        return [(float(x["lat"]), float(x["lng"])) for x in r.json()
+                if MENDOZA["lat_min"] - 1 <= float(x["lat"]) <= MENDOZA["lat_max"] + 1
+                and MENDOZA["lon_min"] - 1 <= float(x["lng"]) <= MENDOZA["lon_max"] + 1]
+    except Exception as e:
+        log.warning("Sin rayos: %s", type(e).__name__)
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -320,6 +381,8 @@ class Resultado:
     dbz_max: int = 0
     granizo_max: int = 0
     caja_zona: tuple[int, int, int, int] = (0, 0, 0, 0)
+    rayos_cerca: int = 0        # dentro de rayos_radio_km
+    rayos_zona: int = 0         # dentro de toda la zona vigilada
 
 
 def zona_vigilancia(v: Vigia, cfg: dict, alto: int = 700, ancho: int = 500):
@@ -384,8 +447,116 @@ def analizar(capas: Capas, v: Vigia, cfg: dict) -> Resultado:
             for nc in encontrados:   # el mismo núcleo no se lista en nivel 1 y 2
                 if not any(o.capa == nc.capa and _solapa(o.caja, nc.caja) for o in res.nucleos):
                     res.nucleos.append(nc)
+    if capas.rayos:
+        alcance = cfg["radio_km"] + cfg["margen_aguas_arriba_km"]
+        for la, lo in capas.rayos:
+            d = distancia_km(v.lat, v.lon, la, lo)
+            res.rayos_zona += d <= alcance
+            res.rayos_cerca += d <= cfg["rayos_radio_km"]
+        if res.nivel == 0 and res.rayos_cerca >= cfg["rayos_nivel1"]:
+            res.nivel = 1           # tormenta eléctrica encima aunque el radar no marque núcleo
     res.nucleos.sort(key=lambda n: (n.capa != "granizo", n.distancia_km))
     return res
+
+
+# ---------------------------------------------------------------------------
+# Trayectoria (nowcasting simple por seguimiento de celdas)
+# ---------------------------------------------------------------------------
+@dataclass
+class Celda:
+    lat: float
+    lon: float
+    radio_km: float
+    dbz_max: int
+    granizo_max: int
+    vx: float = 0.0            # km/min hacia el este
+    vy: float = 0.0            # km/min hacia el norte
+
+    @property
+    def vel_kmh(self) -> float:
+        return math.hypot(self.vx, self.vy) * 60
+
+    @property
+    def hacia(self) -> float:
+        return (math.degrees(math.atan2(self.vx, self.vy)) + 360) % 360
+
+
+def celdas(capas: Capas, cfg: dict) -> list[Celda]:
+    etiquetas, n = ndimage.label(capas.dbz >= cfg["nivel1_dbz"], structure=np.ones((3, 3), bool))
+    salida = []
+    for i, sl in enumerate(ndimage.find_objects(etiquetas), start=1):
+        m = etiquetas[sl] == i
+        px = int(m.sum())
+        if px < cfg["min_px_dbz_nivel1"]:
+            continue
+        ys, xs = np.nonzero(m)
+        cy, cx = ys.mean() + sl[0].start + 0.5, xs.mean() + sl[1].start + 0.5
+        lat, lon = px_a_latlon(cx, cy, capas.dbz.shape[1], capas.dbz.shape[0])
+        gmax = int(capas.granizo[sl][m].max()) if capas.granizo is not None else 0
+        salida.append(Celda(lat, lon, math.sqrt(px / math.pi), int(capas.dbz[sl][m].max()), gmax))
+    return salida
+
+
+def _km(lat0, lon0, lat, lon) -> tuple[float, float]:
+    return ((lon - lon0) * 111.32 * math.cos(math.radians(lat0)), (lat - lat0) * 110.94)
+
+
+def seguir(actual: list[Celda], previa: list[Celda], minutos: float, cfg: dict) -> list[Celda]:
+    """Asigna a cada celda actual la velocidad respecto de la celda previa más cercana.
+    Si el desplazamiento es raro (fusión o división), usa la mediana de todas."""
+    vmax = cfg["anticipar_vel_max_kmh"] / 60
+    if minutos <= 0:
+        return actual
+    vectores = []
+    for c in actual:
+        mejor = None
+        for p in previa:
+            dx, dy = _km(p.lat, p.lon, c.lat, c.lon)
+            d = math.hypot(dx, dy)
+            if d <= vmax * minutos and (mejor is None or d < mejor[0]):
+                mejor = (d, dx / minutos, dy / minutos)
+        vectores.append(mejor[1:] if mejor else None)
+    validos = [v for v in vectores if v]
+    mediana = (float(np.median([v[0] for v in validos])), float(np.median([v[1] for v in validos]))) \
+        if len(validos) >= 2 else None
+    for c, v in zip(actual, vectores):
+        if v and mediana and math.hypot(v[0] - mediana[0], v[1] - mediana[1]) * 60 > 40:
+            v = mediana
+        v = v or mediana
+        if v:
+            c.vx, c.vy = v
+    return actual
+
+
+def llegada_min(v: Vigia, c: Celda, cfg: dict) -> float | None:
+    """Minutos hasta que el borde de la celda pase a 3 km o menos de la ubicación."""
+    if c.vel_kmh < cfg["anticipar_vel_min_kmh"]:
+        return None
+    px, py = _km(v.lat, v.lon, c.lat, c.lon)
+    r = c.radio_km + 3
+    a = c.vx ** 2 + c.vy ** 2
+    b = 2 * (px * c.vx + py * c.vy)
+    k = px ** 2 + py ** 2 - r ** 2
+    if k <= 0:
+        return 0.0
+    disc = b * b - 4 * a * k
+    if disc < 0:
+        return None
+    t = (-b - math.sqrt(disc)) / (2 * a)
+    return t if 0 < t <= cfg["anticipar_hasta_min"] else None
+
+
+def anticipar(v: Vigia, cel: list[Celda], cfg: dict) -> tuple[Celda, float] | None:
+    """La celda que llegaría primero, si alguna llega dentro del horizonte."""
+    mejores = []
+    for c in cel:
+        t = llegada_min(v, c, cfg)
+        if t is not None and t > 0:
+            mejores.append((t, -c.dbz_max, c))
+    if not mejores:
+        return None
+    t, _, c = min(mejores, key=lambda x: (x[0], x[1]))
+    return c, t
 
 
 def _solapa(a, b):
@@ -441,9 +612,28 @@ def texto_alerta(res: Resultado, v: Vigia, capas: Capas) -> tuple[str, str]:
             lineas.append(f"• Probabilidad de granizo {nc.valor_max}% o más {donde}")
         else:
             lineas.append(f"• Núcleo de {nc.valor_max}+ dBZ {donde}")
+    if res.rayos_zona:
+        lineas.append(f"• ⚡ {res.rayos_zona} rayo(s) en la zona en los últimos 5 min")
+    if not res.nucleos and res.rayos_cerca:
+        lineas.insert(0, f"• Tormenta eléctrica encima: {res.rayos_cerca} rayos muy cerca")
     if capas.hora:
         lineas.append(f"Radar: {capas.hora.astimezone(HORA_ARG):%H:%M} hora Argentina ({capas.fuente})")
     return titulo, "\n".join(lineas)
+
+
+def texto_anticipada(c: Celda, t: float, v: Vigia, capas: Capas) -> tuple[str, str]:
+    dx, dy = _km(v.lat, v.lon, c.lat, c.lon)
+    dist = math.hypot(dx, dy)
+    donde = cardinal((math.degrees(math.atan2(dx, dy)) + 360) % 360)
+    base = capas.hora or datetime.now(timezone.utc)
+    hora = (base + timedelta(minutes=t)).astimezone(HORA_ARG)
+    lineas = [f"• Núcleo de {c.dbz_max}+ dBZ a {dist:.0f} km al {donde}, avanza hacia el {cardinal(c.hacia)} "
+              f"a {c.vel_kmh:.0f} km/h",
+              f"• Llegaría en unos {max(5, round(t / 5) * 5):.0f} min (cerca de las {hora:%H:%M})"]
+    if c.granizo_max:
+        lineas.append(f"• Probabilidad de granizo en el núcleo: hasta {c.granizo_max}%")
+    lineas.append("Es una estimación: la tormenta puede desviarse, crecer o disiparse.")
+    return f"⏱️ Tormenta en camino – {v.nombre}", "\n".join(lineas)
 
 
 # ---------------------------------------------------------------------------
@@ -540,7 +730,9 @@ def notificar(v: Vigia | None, titulo, cuerpo, png, prioridad, etiquetas, sin_en
 # ---------------------------------------------------------------------------
 # Estado y cooldown
 # ---------------------------------------------------------------------------
-ESTADO_VIGIA = {"nivel_activo": 0, "ultima_alerta": None, "ultimo_eco": None}
+ESTADO_VIGIA = {"nivel_activo": 0, "ultima_alerta": None, "ultimo_eco": None, "ultimo_nivel": 0,
+                "ultima_anticipada": None, "historial": []}
+MAX_HISTORIAL = 30
 ESTADO_GLOBAL = {"ultima_firma": None, "fallos_seguidos": 0, "aviso_ciego_enviado": False,
                  "aviso_viejo_enviado": False, "vigias": {}}
 
@@ -571,8 +763,9 @@ def decidir(nivel: int, ev: dict, cfg: dict, ahora: datetime) -> str | None:
     if nivel > 0:
         if nivel > activo:
             return "alerta"                                  # escalada: inmediato
-        cooldown = cfg["cooldown_nivel2_min"] if nivel == 2 else cfg["cooldown_nivel1_min"]
-        return "alerta" if _min_desde(ev["ultima_alerta"], ahora) >= cooldown else None
+        if nivel == activo and _min_desde(ev["ultima_alerta"], ahora) >= cfg["repetir_si_sigue_min"]:
+            return "alerta"                                  # recordatorio: la tormenta sigue
+        return None
     if activo > 0 and _min_desde(ev["ultimo_eco"], ahora) >= cfg["aviso_fin_tras_min"]:
         return "fin"
     return None
@@ -581,6 +774,11 @@ def decidir(nivel: int, ev: dict, cfg: dict, ahora: datetime) -> str | None:
 # ---------------------------------------------------------------------------
 # Ejecución
 # ---------------------------------------------------------------------------
+def anotar(ev: dict, ahora: datetime, tipo: str, **datos) -> None:
+    ev["historial"] = (ev.get("historial") or [])[-(MAX_HISTORIAL - 1):] + \
+        [{"momento": ahora.isoformat(timespec="seconds"), "tipo": tipo, **datos}]
+
+
 def ruta_estado(cfg) -> Path:
     p = Path(cfg["archivo_estado"])
     return p if p.is_absolute() else AQUI / p
@@ -607,6 +805,11 @@ def procesar(cfg: dict, vigias: list[Vigia], estado: dict, obtener, sin_enviar: 
 
     try:
         capas = obtener()
+        if estado["aviso_ciego_enviado"]:
+            for v in vigias or [None]:
+                notificar(v, "✅ El monitor de granizo volvió a tener datos",
+                          "El radar responde de nuevo y la vigilancia sigue normal.", None, 2,
+                          "white_check_mark", sin_enviar)
         estado["fallos_seguidos"], estado["aviso_ciego_enviado"] = 0, False
     except Exception as e:
         log.error("Sin datos de radar: %s", e)
@@ -628,6 +831,15 @@ def procesar(cfg: dict, vigias: list[Vigia], estado: dict, obtener, sin_enviar: 
         resumen["sin_cambios"] = True
         return resumen
     estado["ultima_firma"] = capas.firma
+    if cfg["filtrar_ecos_fijos"]:
+        borrar_ecos_fijos(capas)
+        if capas.previa is not None:
+            borrar_ecos_fijos(capas.previa)
+    # Movimiento de las tormentas entre la imagen previa y la actual
+    seguidas: list[Celda] = []
+    if capas.previa is not None and capas.hora and capas.previa.hora:
+        minutos = (capas.hora - capas.previa.hora).total_seconds() / 60
+        seguidas = seguir(celdas(capas, cfg), celdas(capas.previa, cfg), minutos, cfg)
 
     vieja = capas.hora is not None and (ahora - capas.hora).total_seconds() / 60 > cfg["imagen_vieja_min"]
     if vieja and not estado["aviso_viejo_enviado"]:
@@ -641,32 +853,61 @@ def procesar(cfg: dict, vigias: list[Vigia], estado: dict, obtener, sin_enviar: 
         estado["aviso_viejo_enviado"] = False
 
     for v in vigias:
-        ev = {**ESTADO_VIGIA, **estado["vigias"].get(v.clave, {})}
+        ev = {**json.loads(json.dumps(ESTADO_VIGIA)), **estado["vigias"].get(v.clave, {})}
         res = analizar(capas, v, cfg)
-        log.info("[%s] nivel %d · máx %d dBZ · granizo %d%% · %d núcleo(s)",
-                 v.nombre, res.nivel, res.dbz_max, res.granizo_max, len(res.nucleos))
+        nivel = res.nivel
+        if cfg["persistencia"] and nivel > 0:
+            antes = analizar(capas.previa, v, cfg).nivel if capas.previa is not None else 0
+            if not (antes > 0 or ev["ultimo_nivel"] > 0):
+                log.info("[%s] nivel %d en una sola imagen; espero confirmación.", v.nombre, nivel)
+                nivel = 0
+        log.info("[%s] nivel %d (radar %d) · máx %d dBZ · granizo %d%% · %d núcleo(s) · %d rayos",
+                 v.nombre, nivel, res.nivel, res.dbz_max, res.granizo_max, len(res.nucleos), res.rayos_zona)
         if res.nivel > 0:
             ev["ultimo_eco"] = ahora.isoformat()
-        accion = decidir(res.nivel, ev, cfg, ahora)
+        ev["ultimo_nivel"] = res.nivel
+        accion = decidir(nivel, ev, cfg, ahora)
+        pronostico = anticipar(v, seguidas, cfg) if seguidas else None
+        eta = pronostico[1] if pronostico else None
         if accion == "alerta":
             titulo, cuerpo = texto_alerta(res, v, capas)
+            if pronostico:
+                c = pronostico[0]
+                cuerpo += (f"\n• Se mueve hacia el {cardinal(c.hacia)} a {c.vel_kmh:.0f} km/h: llegaría a tu "
+                           f"ubicación en unos {max(5, round(eta / 5) * 5):.0f} min")
             png = imagen_anotada(capas, v, cfg, res)
             if guardar_png:
                 Path(guardar_png).write_bytes(png)
-            prio = 5 if res.nivel == 2 else 4
-            tags = "rotating_light,ice_cube" if res.nivel == 2 else "warning,cloud_with_lightning_and_rain"
+            prio = 5 if nivel == 2 else 4
+            tags = "rotating_light,ice_cube" if nivel == 2 else "warning,cloud_with_lightning_and_rain"
             if notificar(v, titulo, cuerpo, png, prio, tags, sin_enviar):
-                ev["nivel_activo"], ev["ultima_alerta"] = res.nivel, ahora.isoformat()
+                ev["nivel_activo"], ev["ultima_alerta"] = nivel, ahora.isoformat()
+                anotar(ev, ahora, "alerta", nivel=nivel, dbz_max=res.dbz_max, granizo_max=res.granizo_max,
+                       rayos=res.rayos_zona)
         elif accion == "fin":
             if notificar(v, f"🟢 Fin de alerta – {v.nombre}",
                          f"Sin núcleos fuertes en la zona hace {cfg['aviso_fin_tras_min']} min.",
                          None, 2, "white_check_mark", sin_enviar):
                 ev["nivel_activo"] = 0
+                anotar(ev, ahora, "fin")
+        elif nivel == 0 and ev["nivel_activo"] == 0 and pronostico:
+            c = pronostico[0]
+            if _min_desde(ev["ultima_anticipada"], ahora) >= cfg["anticipar_repetir_min"]:
+                titulo, cuerpo = texto_anticipada(c, eta, v, capas)
+                if notificar(v, titulo, cuerpo, None, 4, "hourglass_flowing_sand,cloud_with_lightning",
+                             sin_enviar):
+                    accion = "anticipada"
+                    ev["ultima_anticipada"] = ahora.isoformat()
+                    anotar(ev, ahora, "anticipada", llegada_min=round(eta), dbz_max=c.dbz_max,
+                           granizo_max=c.granizo_max, vel_kmh=round(c.vel_kmh))
         elif res.nivel > 0:
-            log.info("[%s] en cooldown, no se repite el aviso.", v.nombre)
+            log.info("[%s] alerta vigente, no se repite el aviso.", v.nombre)
         estado["vigias"][v.clave] = ev
-        resumen["ubicaciones"].append({"clave": v.clave, "nivel": res.nivel, "dbz_max": res.dbz_max,
-                                       "granizo_max": res.granizo_max, "accion": accion})
+        resumen["ubicaciones"].append({"clave": v.clave, "nivel": nivel, "dbz_max": res.dbz_max,
+                                       "granizo_max": res.granizo_max, "rayos": res.rayos_zona,
+                                       "llegada_min": round(eta) if eta else None, "accion": accion})
+    resumen["celdas_seguidas"] = len(seguidas)
+    resumen["rayos"] = None if capas.rayos is None else len(capas.rayos)
     # olvidar el estado de ubicaciones que ya no están suscriptas
     vigentes = {v.clave for v in vigias}
     estado["vigias"] = {k: e for k, e in estado["vigias"].items() if k in vigentes}

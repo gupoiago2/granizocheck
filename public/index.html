@@ -34,6 +34,9 @@
   code { background:#eef1f6; padding:1px 5px; border-radius:4px; word-break:break-all; }
   .leyenda { font-size:13px; color:var(--suave); margin-top:18px; }
   .capas { display:flex; gap:6px; margin-top:8px; }
+  .historial { list-style:none; padding:0; margin:8px 0 0; font-size:14px; }
+  .historial li { padding:6px 0; border-bottom:1px solid var(--borde); }
+  .historial small { color:var(--suave); display:block; }
   @media (max-width:760px) { .app { grid-template-columns:1fr; grid-template-rows:auto 60vh; height:auto; }
     aside { border-right:0; border-bottom:1px solid var(--borde); } #mapa { height:60vh; } }
 </style>
@@ -62,12 +65,14 @@
     <button id="btnSuscribir" disabled style="margin-top:8px;width:100%">Suscribirme</button>
     <div class="msg" id="msg"></div>
 
-    <h2>Darme de baja</h2>
-    <div class="fila">
-      <input id="codigoBaja" placeholder="Código que recibiste al suscribirte">
-      <button id="btnBaja" class="sec">Baja</button>
+    <h2>Mis avisos</h2>
+    <input id="codigoBaja" placeholder="Código que recibiste al suscribirte" autocomplete="off">
+    <div class="fila" style="margin-top:8px">
+      <button id="btnHistorial" class="sec">Ver historial</button>
+      <button id="btnBaja" class="sec">Darme de baja</button>
     </div>
     <div class="msg" id="msgBaja"></div>
+    <ul id="historial" class="historial"></ul>
 
     <div class="leyenda">
       <div class="capas"><button id="capaDbz" class="sec">Reflectividad</button><button id="capaGranizo" class="sec">Prob. granizo</button></div>

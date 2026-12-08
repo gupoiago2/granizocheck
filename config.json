@@ -11,9 +11,14 @@
   "min_px_dbz_nivel1": 10,
   "min_px_dbz_nivel2": 4,
   "min_px_granizo": 3,
-  "cooldown_nivel1_min": 45,
-  "cooldown_nivel2_min": 20,
-  "aviso_fin_tras_min": 30,
+  "aviso_fin_tras_min": 45,
   "imagen_vieja_min": 20,
-  "fallos_para_avisar": 6
+  "fallos_para_avisar": 6,
+  "persistencia": true,
+  "repetir_si_sigue_min": 90,
+  "filtrar_ecos_fijos": true,
+  "anticipar_hasta_min": 60,
+  "anticipar_repetir_min": 45,
+  "rayos_radio_km": 15,
+  "rayos_nivel1": 8
 }
