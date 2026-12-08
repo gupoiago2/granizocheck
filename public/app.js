@@ -36,6 +36,10 @@ async function cargarRadar() {
 function mostrarHora() {
   if (!cfg || !cfg.hora) return;
   const h = new Date(cfg.hora), min = Math.round((Date.now() - h) / 60000);
+  if (tipoCapa === "dia") {
+    $("horaRadar").textContent = `Acumulado ${rangoDia()} hora Argentina. Se actualiza sola cada 2 minutos.`;
+    return;
+  }
   $("horaRadar").textContent = "Imagen del radar: " + h.toLocaleTimeString("es-AR",
     { hour: "2-digit", minute: "2-digit", timeZone: "America/Argentina/Mendoza" }) +
     ` hora Argentina (hace ${min} min). Se actualiza sola cada 2 minutos.` +
@@ -59,12 +63,34 @@ function pintarEscala() {
   }));
 }
 
+const ART = { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Mendoza" };
+// El día operativo de la DACC va de 8:00 a 7:59 hora Argentina
+function rangoDia() {
+  if (!cfg.hora) return "desde las 8:00";
+  const h = new Date(cfg.hora), hora = h.toLocaleTimeString("es-AR", ART);
+  const hArg = Number(h.toLocaleString("en-US", { hour: "numeric", hourCycle: "h23", timeZone: "America/Argentina/Mendoza" }));
+  return (hArg < 8 ? "desde ayer a las 8:00" : "desde las 8:00") + ` hasta las ${hora}`;
+}
+let sello = null;
+function mostrarSello() {
+  if (sello) { mapa.removeControl(sello); sello = null; }
+  if (tipoCapa !== "dia") return;
+  sello = L.control({ position: "topright" });
+  sello.onAdd = () => {
+    const d = document.createElement("div"); d.className = "sello";
+    d.textContent = "🕘 Historial de hoy, no es en vivo"; return d;
+  };
+  sello.addTo(mapa);
+}
+
 function pintarZonas() {
   if (marcasGranizo) { mapa.removeLayer(marcasGranizo); marcasGranizo = null; }
   const est = $("estadoCapa");
   est.hidden = tipoCapa === "dbz";
+  est.classList.toggle("historico", tipoCapa === "dia");
+  mostrarSello();
   if (tipoCapa === "dia") {
-    est.textContent = "Muestra todo lo que tuvo probabilidad de granizo desde las 8 de la mañana (día operativo de la DACC).";
+    est.textContent = `No es en vivo: es el historial de hoy, ${rangoDia()}. Muestra todas las zonas que tuvieron probabilidad de granizo en ese lapso, aunque la tormenta ya haya pasado. Para ver lo que pasa ahora, elegí Prob. granizo.`;
     return;
   }
   if (tipoCapa !== "granizo") return;

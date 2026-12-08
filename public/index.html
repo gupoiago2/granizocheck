@@ -76,10 +76,15 @@
   .leyenda { font-size:13px; color:var(--suave); }
   .capas { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
   button.ancho { width:100%; }
-  .segmento button { white-space:nowrap; }
+  .segmento { display:flex; flex:1 1 280px; }
+  .segmento button { flex:1 1 auto; white-space:nowrap; padding:6px 8px; font-size:13px; }
   .escala { display:flex; margin-top:10px; border-radius:6px; overflow:hidden; font-size:11px; font-weight:600; }
   .escala span { flex:1; padding:3px 0; text-align:center; color:#fff; text-shadow:0 0 2px rgba(0,0,0,.6); }
   .estado { margin:8px 0 0; padding:8px 10px; border-radius:8px; background:var(--hueco); color:var(--tinta); }
+  .segmento button.historico { border-left:1px solid var(--linea); border-radius:0 var(--r) var(--r) 0; }
+  .estado.historico { background:#fff6e0; color:#6b4a00; }
+  .sello { padding:6px 12px; border-radius:999px; background:#6b4a00; color:#fff; font:600 13px/1.2 system-ui, sans-serif;
+    box-shadow:0 1px 4px rgba(0,0,0,.25); pointer-events:none; }
   .titulo { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
 
   button.info { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; min-height:18px;
@@ -180,7 +185,7 @@
     <section>
     <h2>Capa del radar</h2>
     <div class="leyenda">
-      <div class="capas"><div class="segmento" role="group" aria-label="Capa del radar"><button id="capaDbz" type="button" aria-pressed="true">Reflectividad</button><button id="capaGranizo" type="button" aria-pressed="false">Prob. granizo</button><button id="capaDia" type="button" aria-pressed="false">Granizo del día</button></div><button type="button" class="info" aria-label="Ayuda" data-ayuda="Reflectividad: intensidad de la lluvia; amarillo y naranja (48 dBZ o más) es tormenta fuerte, rojo (57 o más) puede traer granizo. Prob. granizo: estimación de la DACC ahora mismo, de verde (50 %) a rojo (90 % o más); las zonas suelen ser chicas, por eso las marcamos con un círculo. Granizo del día: todo lo que tuvo probabilidad de granizo desde las 8 de la mañana. La imagen se actualiza sola cada 2 minutos.">i</button></div>
+      <div class="capas"><div class="segmento" role="group" aria-label="Capa del radar"><button id="capaDbz" type="button" aria-pressed="true">Reflectividad</button><button id="capaGranizo" type="button" aria-pressed="false">Prob. granizo</button><button id="capaDia" type="button" aria-pressed="false" class="historico">🕘 Acumulado de hoy</button></div><button type="button" class="info" aria-label="Ayuda" data-ayuda="Reflectividad: intensidad de la lluvia; amarillo y naranja (48 dBZ o más) es tormenta fuerte, rojo (57 o más) puede traer granizo. Prob. granizo: estimación de la DACC ahora mismo, de verde (50 %) a rojo (90 % o más); las zonas suelen ser chicas, por eso las marcamos con un círculo. Acumulado de hoy: no es en vivo, es el historial de todo lo que tuvo probabilidad de granizo desde las 8 de la mañana. La imagen se actualiza sola cada 2 minutos.">i</button></div>
       <div id="escala" class="escala" aria-hidden="true"></div>
       <p id="estadoCapa" class="estado" hidden></p>
       <p id="horaRadar"></p>
