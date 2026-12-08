@@ -92,6 +92,8 @@
   p.lema { margin:10px 0 0; font-size:15px; font-weight:600; color:var(--tinta); }
   .sin-cobertura { background:none; border:0; color:#374151; font:600 12px/1.2 system-ui, sans-serif; white-space:nowrap;
     text-align:center; text-shadow:0 0 3px #fff, 0 0 3px #fff; }
+  .aviso-detalle { white-space:pre-line; font-size:15px; line-height:1.5; margin:8px 0 0; }
+  .aviso-hora { color:var(--suave); font-size:13px; margin:4px 0 0; }
   .titulo { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 
   button.info { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; min-height:18px;
@@ -188,6 +190,7 @@
     </div>
     <div class="msg" id="msgBaja"></div>
     <ul id="historial" class="historial"></ul>
+    <button id="btnAvisos" class="link" type="button" hidden>Ver los avisos que llegaron a este dispositivo</button>
 
     </section>
 
@@ -210,6 +213,15 @@
         integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script src="/app.js" defer></script>
 <div id="globo" role="tooltip" hidden></div>
+<dialog id="avisos" aria-labelledby="avisosTitulo">
+  <div class="cuerpo">
+    <button type="button" class="cerrar" id="cerrarAvisos">Cerrar</button>
+    <h2 id="avisosTitulo">Último aviso</h2>
+    <div id="avisoActual"></div>
+    <h3 id="avisosPreviosTitulo" hidden>Avisos anteriores en este dispositivo</h3>
+    <ul id="avisosPrevios" class="historial"></ul>
+  </div>
+</dialog>
 <dialog id="ayuda" aria-labelledby="ayudaTitulo">
   <div class="cuerpo">
     <button type="button" class="cerrar" id="cerrarAyuda">Cerrar</button>

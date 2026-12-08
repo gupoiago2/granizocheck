@@ -695,3 +695,38 @@ def test_aviso_que_no_sale_se_reintenta(monkeypatch):
     assert estado["vigias"][vigia().clave]["nivel_activo"] == 0             # falló: no se marca
     mg.procesar(cfg(), [vigia()], estado, lambda: c, forzar=True)
     assert len(enviados) == 2 and estado["vigias"][vigia().clave]["nivel_activo"] == 2
+
+
+# --- notificación corta y recuperar la suscripción en el dispositivo ---------------
+def test_texto_corto_pone_lo_esencial_primero():
+    t, c = mg.texto_corto("🔴 ALERTA CRÍTICA de granizo – Casa",
+                          "• Probabilidad de granizo 90% o más a 4 km al O\n• Núcleo de 60+ dBZ a 5 km al SO\n"
+                          "• ⚡ 12 rayo(s) en la zona en los últimos 5 min\nRadar: 20:16 hora Argentina (x)\n"
+                          "• Se mueve hacia el NE a 30 km/h: llegaría a tu ubicación en unos 15 min")
+    assert t == "🔴 Granizo probable – Casa"
+    assert c.startswith("Llegaría en ~15 min · Granizo 90% a 4 km al O") and len(c) <= 130 and "Radar:" not in c
+
+
+def test_push_lleva_texto_corto_y_detalle(monkeypatch):
+    import webpush
+    enviado = {}
+    monkeypatch.setattr(webpush, "enviar", lambda sub, datos, **k: enviado.update(datos) or True)
+    v = mg.Vigia("Casa", LAT, LON, push={"endpoint": "https://fcm.googleapis.com/x", "keys": {}})
+    mg.enviar_push(v, "🟠 Alerta preventiva de tormenta – Casa", "• Núcleo de 51+ dBZ a 8 km al O\nRadar: 20:00", 4)
+    assert enviado["title"] == "🟠 Tormenta fuerte – Casa" and enviado["body"] == "51 dBZ a 8 km al O"
+    assert enviado["detalle"].startswith("• Núcleo") and enviado["url"].endswith("/?aviso=1") and enviado["momento"]
+
+
+def test_recuperar_suscripcion_por_push(cliente, monkeypatch):
+    import webpush
+    _, sub = _ua_claves()
+    privada, publica = webpush.generar_claves()
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", privada)
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", publica)
+    monkeypatch.setattr(mg, "enviar_push", lambda *a, **k: True)
+    r = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "nombre": "Casa", "ntfy": False, "push": sub})
+    sid = r.get_json()["id"]
+    r = cliente.post("/api/suscripciones/recuperar", json={"endpoint": sub["endpoint"]})
+    assert r.status_code == 200 and r.get_json()["id"] == sid and r.get_json()["nombre"] == "Casa"
+    assert cliente.post("/api/suscripciones/recuperar", json={"endpoint": "https://fcm.googleapis.com/otro"}).status_code == 404
+    assert cliente.post("/api/suscripciones/recuperar", json={"endpoint": "javascript:x"}).status_code == 400

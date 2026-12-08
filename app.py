@@ -335,6 +335,26 @@ def ver_suscripcion(sid):
                    historial=list(reversed(historial)))
 
 
+@app.post("/api/suscripciones/recuperar")
+def recuperar_por_push():
+    """Devuelve el código de la suscripción ligada a la suscripción Web Push de este dispositivo.
+    Solo el propio navegador conoce su endpoint de push, así que sirve como prueba de que es suyo."""
+    db = _db()
+    if _excede(db, "recuperar", BAJAS_POR_IP_HORA):
+        return _demasiados()
+    endpoint = str((request.get_json(silent=True) or {}).get("endpoint") or "")
+    if not endpoint.startswith("https://") or len(endpoint) > 1024:
+        return jsonify(error="Endpoint inválido."), 400
+    for sid, texto in db.hgetall(alm.CLAVE_SUSCRIPCIONES).items():
+        try:
+            s = json.loads(texto)
+        except (TypeError, ValueError):
+            continue
+        if (s.get("push") or {}).get("endpoint") == endpoint:
+            return jsonify(id=sid, nombre=s["nombre"], lat=s["lat"], lon=s["lon"])
+    return jsonify(error="Este dispositivo no tiene una suscripción con notificaciones."), 404
+
+
 @app.delete("/api/suscripciones/<sid>")
 def baja(sid):
     db = _db()

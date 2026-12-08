@@ -863,13 +863,42 @@ def enviar_todos(envios: list[Envio], sin_enviar: bool, cfg: dict) -> list[Envio
 AL_VENCER_PUSH = None
 
 
+TITULOS_CORTOS = [("ALERTA CRÍTICA de granizo", "Granizo probable"),
+                  ("Alerta preventiva de tormenta", "Tormenta fuerte"),
+                  ("Tormenta en camino", "Tormenta en camino"), ("Fin de alerta", "Fin de alerta")]
+
+
+def texto_corto(titulo: str, cuerpo: str, largo: int = 130) -> tuple[str, str]:
+    """Versión para la notificación del celular: título breve y lo esencial primero."""
+    for largo_txt, breve in TITULOS_CORTOS:
+        titulo = titulo.replace(largo_txt, breve)
+    lineas = [l.strip().lstrip("•").strip() for l in cuerpo.splitlines() if l.strip()]
+    lineas = [l for l in lineas if not l.startswith(("Radar:", "Es una estimación"))]
+    cambios = [(r"Se mueve hacia el \w+ a \d+ km/h: llegaría a tu ubicación en unos (\d+) min", r"Llegaría en ~\1 min"),
+               (r"Llegaría en unos (\d+) min", r"Llegaría en ~\1 min"),
+               (r"Probabilidad de granizo (\d+)% o más", r"Granizo \1%"),
+               (r"Núcleo de (\d+)\+ dBZ", r"\1 dBZ"),
+               (r"La DACC estima granizo ahora en ", "DACC: granizo en "),
+               (r"(\d+) rayo\(s\) en la zona en los últimos 5 min", r"\1 rayos")]
+    for patron, reemplazo in cambios:
+        lineas = [re.sub(patron, reemplazo, l) for l in lineas]
+    lineas.sort(key=lambda l: 0 if ("llegaría" in l.lower() or "llega" in l.lower()) else 1)
+    texto = " · ".join(lineas[:3])
+    if len(texto) > largo:
+        texto = texto[:largo - 1].rsplit(" ", 1)[0] + "…"
+    return titulo, texto
+
+
 def enviar_push(v: Vigia | None, titulo, cuerpo, prioridad: int) -> bool:
     if not v or not v.push:
         return False
     import webpush
     url = os.environ.get("APP_URL", "https://granizocheck.vercel.app")
-    datos = {"title": titulo, "body": cuerpo, "url": url, "tag": f"granizo-{v.clave}",
-             "urgente": prioridad >= 5}
+    corto, resumen = texto_corto(titulo, cuerpo)
+    momento = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    # El celular muestra 2 a 4 líneas: va lo esencial; el texto completo viaja aparte y se ve al tocar
+    datos = {"title": corto, "body": resumen, "titulo": titulo, "detalle": cuerpo, "momento": momento,
+             "url": f"{url}/?aviso=1", "tag": f"granizo-{v.clave}", "urgente": prioridad >= 5}
     try:
         return webpush.enviar(v.push, datos, urgente=prioridad >= 4)
     except webpush.SuscripcionVencida:

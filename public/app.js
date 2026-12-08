@@ -330,6 +330,7 @@ $("btnSuscribir").onclick = async () => {
       paso.appendChild(copiar); m.appendChild(paso);
     }
     $("codigoBaja").value = d.id;
+    guardarMiLugar({ id: d.id, nombre: cuerpo.nombre, lat: cuerpo.lat, lon: cuerpo.lon });
   } catch (e) { m.className = "msg error"; m.textContent = e.message; $("btnSuscribir").disabled = false; }
 };
 prepararCanales();
@@ -364,10 +365,92 @@ $("btnBaja").onclick = async () => {
   const r = await fetch("/api/suscripciones/" + encodeURIComponent(id), { method: "DELETE" });
   $("msgBaja").className = "msg " + (r.ok ? "ok" : "error");
   $("historial").replaceChildren();
+  if (r.ok && (miLugar() || {}).id === id) localStorage.removeItem(CLAVE_MI_LUGAR);
   $("msgBaja").textContent = r.ok ? "Listo, ya no vas a recibir avisos." : (r.status === 429 ? "Demasiados intentos. Probá en una hora." : "No encontré ese código.");
 };
 
-cargarRadar();
+cargarRadar().then(restaurarMiLugar);
+
+// --- Lo que se recuerda en este dispositivo ------------------------------------
+// Se guarda en el navegador (en iPhone, en la app agregada a inicio): el código no sale de acá.
+const CLAVE_MI_LUGAR = "granizo.mi_lugar";
+function miLugar() { try { return JSON.parse(localStorage.getItem(CLAVE_MI_LUGAR)); } catch (e) { return null; } }
+function guardarMiLugar(x) { try { localStorage.setItem(CLAVE_MI_LUGAR, JSON.stringify(x)); } catch (e) {} }
+
+async function recuperarPorPush() {
+  // Para quien se suscribió antes de que la app recordara el lugar: se recupera con la
+  // suscripción de notificaciones que ya tiene este dispositivo
+  try {
+    if (!("serviceWorker" in navigator) || Notification.permission !== "granted") return null;
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (!sub) return null;
+    const r = await fetch("/api/suscripciones/recuperar", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                            body: JSON.stringify({ endpoint: sub.endpoint }) });
+    if (!r.ok) return null;
+    const x = await r.json(); guardarMiLugar(x); return x;
+  } catch (e) { return null; }
+}
+
+async function restaurarMiLugar() {
+  const x = miLugar() || await recuperarPorPush();
+  if (!x || !x.id) return;
+  $("codigoBaja").value = x.id;
+  if (cfg && typeof x.lat === "number") {
+    if (marcador) marcador.setLatLng([x.lat, x.lon]); else marcador = L.marker([x.lat, x.lon]).addTo(mapa);
+    dibujarZona(x.lat, x.lon);
+    mapa.setView([x.lat, x.lon], 10);
+    mostrarUbic(`Tu lugar con avisos activos: ${x.nombre || "Mi ubicación"}`,
+      "Lo recordamos en este dispositivo. Abajo, en Mis avisos, ves el historial.");
+  }
+  $("btnHistorial").click();
+}
+
+// --- Avisos guardados por el service worker al llegar cada notificación --------
+async function avisosGuardados() {
+  try {
+    const r = await (await caches.open("granizo-avisos")).match("/_avisos.json");
+    return r ? await r.json() : [];
+  } catch (e) { return []; }
+}
+
+function cuandoTexto(iso) {
+  return new Date(iso).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Argentina/Mendoza" });
+}
+
+async function mostrarAvisos() {
+  const lista = await avisosGuardados();
+  if (!lista.length) return false;
+  const [ultimo, ...previos] = lista;
+  const titulo = el("p", ultimo.titulo); titulo.style.fontWeight = "700"; titulo.style.margin = "4px 0 0";
+  $("avisoActual").replaceChildren(titulo,
+    el("p", cuandoTexto(ultimo.momento) + " hora Argentina", { className: "aviso-hora" }),
+    el("p", ultimo.detalle, { className: "aviso-detalle" }));
+  $("avisosPreviosTitulo").hidden = !previos.length;
+  $("avisosPrevios").replaceChildren(...previos.map((a) => {
+    const li = el("li", a.titulo);
+    li.appendChild(el("small", cuandoTexto(a.momento) + " · " + (a.detalle || "").split("\n")[0].replace(/^•\s*/, "")));
+    return li;
+  }));
+  if (!$("avisos").open) $("avisos").showModal();
+  $("btnAvisos").hidden = false;
+  return true;
+}
+$("cerrarAvisos").onclick = () => $("avisos").close();
+$("avisos").addEventListener("click", (e) => { if (e.target === $("avisos")) $("avisos").close(); });
+$("btnAvisos").onclick = mostrarAvisos;
+avisosGuardados().then((l) => { $("btnAvisos").hidden = !l.length; });
+
+// Al tocar la notificación se abre la app con ?aviso=1, o el service worker le avisa a la app ya abierta
+if (new URLSearchParams(location.search).has("aviso")) {
+  history.replaceState(null, "", "/");
+  mostrarAvisos();
+}
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if (e.data && e.data.tipo === "aviso") mostrarAvisos();
+  });
+}
 
 
 // --- Ayuda no invasiva: globos (i) y ventana "¿Cómo funciona?"
