@@ -18,6 +18,7 @@ import requests
 CLAVE_SUSCRIPCIONES = "granizo:suscripciones"   # hash: id -> JSON
 CLAVE_ESTADO = "granizo:estado"                  # string JSON
 CLAVE_RESUMEN = "granizo:ultimo_resumen"
+CLAVE_HISTORIAL = "granizo:historial"           # hash: clave de ubicación -> JSON con los últimos avisos
 
 
 class SinAlmacenamiento(RuntimeError):

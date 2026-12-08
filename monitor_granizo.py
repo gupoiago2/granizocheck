@@ -38,6 +38,7 @@ import os
 import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -114,6 +115,7 @@ CONFIG_POR_DEFECTO = {
     "anticipar_repetir_min": 45, "imagen_previa_min": 6,
     # Rayos (GLM)
     "rayos_radio_km": 15, "rayos_nivel1": 8,
+    "ntfy_max_por_ciclo": 50, "envios_en_paralelo": 8,
     "imagen_vieja_min": 20,
     "fallos_para_avisar": 6,        # consultas fallidas seguidas -> "monitor sin datos"
     "timeout_s": 20, "reintentos": 3,
@@ -808,6 +810,56 @@ def notificar(v: Vigia | None, titulo, cuerpo, png, prioridad, etiquetas, sin_en
 
 
 # Gancho: la app web borra la suscripción push cuando el navegador la revoca
+@dataclass
+class Envio:
+    """Un aviso decidido en el ciclo, pendiente de mandar."""
+    v: "Vigia | None"
+    titulo: str
+    cuerpo: str
+    png: bytes | None
+    prioridad: int
+    etiquetas: str
+    al_enviar: object = None      # función a llamar solo si el aviso salió de verdad
+    ok: bool = False
+
+
+def _usa_ntfy(v: "Vigia | None") -> bool:
+    return canales(v)[1] is not None
+
+
+def enviar_todos(envios: list[Envio], sin_enviar: bool, cfg: dict) -> list[Envio]:
+    """Manda los avisos de a varios a la vez. ntfy.sh acepta unos 60 pedidos seguidos por IP:
+    por ciclo se mandan como mucho `ntfy_max_por_ciclo` avisos que usan ntfy, primero los más
+    urgentes; los demás quedan sin marcar y se mandan en el ciclo siguiente."""
+    tope = cfg.get("ntfy_max_por_ciclo", 50)
+    elegidos, con_ntfy = [], 0
+    for e in sorted(envios, key=lambda e: -e.prioridad):
+        if _usa_ntfy(e.v):
+            if con_ntfy >= tope:
+                log.warning("Tope de ntfy por ciclo (%d): '%s' queda para el próximo ciclo", tope, e.titulo)
+                continue
+            con_ntfy += 1
+        elegidos.append(e)
+
+    def mandar(e: Envio) -> None:
+        try:
+            e.ok = notificar(e.v, e.titulo, e.cuerpo, e.png, e.prioridad, e.etiquetas, sin_enviar)
+        except Exception as ex:
+            log.error("Aviso falló: %s", type(ex).__name__)
+            e.ok = False
+
+    if len(elegidos) <= 1:
+        for e in elegidos:
+            mandar(e)
+    else:
+        with ThreadPoolExecutor(max_workers=min(cfg.get("envios_en_paralelo", 8), len(elegidos))) as pool:
+            list(pool.map(mandar, elegidos))
+    for e in elegidos:               # se aplica en este hilo, en orden, sin carreras sobre el estado
+        if e.ok and e.al_enviar:
+            e.al_enviar()
+    return elegidos
+
+
 AL_VENCER_PUSH = None
 
 
@@ -912,22 +964,20 @@ def procesar(cfg: dict, vigias: list[Vigia], estado: dict, obtener, sin_enviar: 
     try:
         capas = obtener()
         if estado["aviso_ciego_enviado"]:
-            for v in vigias or [None]:
-                notificar(v, "✅ El monitor de granizo volvió a tener datos",
-                          "El radar responde de nuevo y la vigilancia sigue normal.", None, 2,
-                          "white_check_mark", sin_enviar)
+            enviar_todos([Envio(v, "✅ El monitor de granizo volvió a tener datos",
+                                "El radar responde de nuevo y la vigilancia sigue normal.", None, 2,
+                                "white_check_mark") for v in vigias or [None]], sin_enviar, cfg)
         estado["fallos_seguidos"], estado["aviso_ciego_enviado"] = 0, False
     except Exception as e:
         log.error("Sin datos de radar: %s", e)
         resumen["error"] = str(e)[:300]
         estado["fallos_seguidos"] += 1
         if estado["fallos_seguidos"] >= cfg["fallos_para_avisar"] and not estado["aviso_ciego_enviado"]:
-            ok = False
-            for v in vigias or [None]:
-                ok |= notificar(v, "⚠️ Monitor de granizo sin datos",
-                                f"El radar no respondió en las últimas {estado['fallos_seguidos']} consultas. "
-                                "Si hay tormenta, miralo a mano.", None, 3, "warning", sin_enviar)
-            estado["aviso_ciego_enviado"] = ok
+            hechos = enviar_todos([Envio(v, "⚠️ Monitor de granizo sin datos",
+                                         f"El radar no respondió en las últimas {estado['fallos_seguidos']} "
+                                         "consultas. Si hay tormenta, miralo a mano.", None, 3, "warning")
+                                   for v in vigias or [None]], sin_enviar, cfg)
+            estado["aviso_ciego_enviado"] = any(e.ok for e in hechos)
         return resumen
 
     resumen["fuente"] = capas.fuente
@@ -950,14 +1000,13 @@ def procesar(cfg: dict, vigias: list[Vigia], estado: dict, obtener, sin_enviar: 
     vieja = capas.hora is not None and (ahora - capas.hora).total_seconds() / 60 > cfg["imagen_vieja_min"]
     if vieja and not estado["aviso_viejo_enviado"]:
         minutos = int((ahora - capas.hora).total_seconds() // 60)
-        ok = False
-        for v in vigias or [None]:
-            ok |= notificar(v, "⚠️ El radar está demorado", f"La última imagen tiene {minutos} minutos.",
-                            None, 3, "warning", sin_enviar)
-        estado["aviso_viejo_enviado"] = ok
+        hechos = enviar_todos([Envio(v, "⚠️ El radar está demorado", f"La última imagen tiene {minutos} minutos.",
+                                     None, 3, "warning") for v in vigias or [None]], sin_enviar, cfg)
+        estado["aviso_viejo_enviado"] = any(e.ok for e in hechos)
     elif not vieja:
         estado["aviso_viejo_enviado"] = False
 
+    envios: list[Envio] = []
     for v in vigias:
         ev = {**json.loads(json.dumps(ESTADO_VIGIA)), **estado["vigias"].get(v.clave, {})}
         res = analizar(capas, v, cfg)
@@ -987,32 +1036,42 @@ def procesar(cfg: dict, vigias: list[Vigia], estado: dict, obtener, sin_enviar: 
                 Path(guardar_png).write_bytes(png)
             prio = 5 if nivel == 2 else 4
             tags = "rotating_light,ice_cube" if nivel == 2 else "warning,cloud_with_lightning_and_rain"
-            if notificar(v, titulo, cuerpo, png, prio, tags, sin_enviar):
+
+            def hecho(ev=ev, nivel=nivel, res=res):
                 ev["nivel_activo"], ev["ultima_alerta"] = nivel, ahora.isoformat()
                 anotar(ev, ahora, "alerta", nivel=nivel, dbz_max=res.dbz_max, granizo_max=res.granizo_max,
                        rayos=res.rayos_zona, afectacion_dacc=bool(res.afectacion_exacta))
+            envios.append(Envio(v, titulo, cuerpo, png, prio, tags, hecho))
         elif accion == "fin":
-            if notificar(v, f"🟢 Fin de alerta – {v.nombre}",
-                         f"Sin núcleos fuertes en la zona hace {cfg['aviso_fin_tras_min']} min.",
-                         None, 2, "white_check_mark", sin_enviar):
+            def hecho(ev=ev):
                 ev["nivel_activo"] = 0
                 anotar(ev, ahora, "fin")
+            envios.append(Envio(v, f"🟢 Fin de alerta – {v.nombre}",
+                                f"Sin núcleos fuertes en la zona hace {cfg['aviso_fin_tras_min']} min.",
+                                None, 2, "white_check_mark", hecho))
         elif nivel == 0 and ev["nivel_activo"] == 0 and pronostico:
             c = pronostico[0]
             if _min_desde(ev["ultima_anticipada"], ahora) >= cfg["anticipar_repetir_min"]:
                 titulo, cuerpo = texto_anticipada(c, eta, v, capas)
-                if notificar(v, titulo, cuerpo, None, 4, "hourglass_flowing_sand,cloud_with_lightning",
-                             sin_enviar):
-                    accion = "anticipada"
+                accion = "anticipada"
+
+                def hecho(ev=ev, c=c, eta=eta):
                     ev["ultima_anticipada"] = ahora.isoformat()
                     anotar(ev, ahora, "anticipada", llegada_min=round(eta), dbz_max=c.dbz_max,
                            granizo_max=c.granizo_max, vel_kmh=round(c.vel_kmh))
+                envios.append(Envio(v, titulo, cuerpo, None, 4, "hourglass_flowing_sand,cloud_with_lightning",
+                                    hecho))
         elif res.nivel > 0:
             log.info("[%s] alerta vigente, no se repite el aviso.", v.nombre)
         estado["vigias"][v.clave] = ev
         resumen["ubicaciones"].append({"clave": v.clave, "nivel": nivel, "dbz_max": res.dbz_max,
                                        "granizo_max": res.granizo_max, "rayos": res.rayos_zona,
                                        "llegada_min": round(eta) if eta else None, "accion": accion})
+    # Los avisos se mandan todos juntos al final, de a varios a la vez
+    mandados = enviar_todos(envios, sin_enviar, cfg)
+    pendientes = {id(e) for e in envios} - {id(e) for e in mandados if e.ok}
+    resumen["avisos_enviados"] = sum(1 for e in mandados if e.ok)
+    resumen["avisos_pendientes"] = len(pendientes)
     resumen["celdas_seguidas"] = len(seguidas)
     resumen["rayos"] = None if capas.rayos is None else len(capas.rayos)
     resumen["afectacion_dacc"] = None if capas.afectacion is None else len(capas.afectacion)

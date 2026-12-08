@@ -328,10 +328,11 @@ def ver_suscripcion(sid):
     s = json.loads(texto)
     v = mg.Vigia(nombre=s["nombre"], lat=float(s["lat"]), lon=float(s["lon"]))
     ev = json.loads(db.get(alm.CLAVE_ESTADO) or "{}").get("vigias", {}).get(v.clave, {})
+    historial = json.loads(db.hget(alm.CLAVE_HISTORIAL, v.clave) or "[]") or ev.get("historial") or []
     return jsonify(nombre=s["nombre"], lat=s["lat"], lon=s["lon"], alta=s.get("alta"),
                    departamento=s.get("departamento"), distrito=s.get("distrito"),
                    nivel_activo=ev.get("nivel_activo", 0),
-                   historial=list(reversed(ev.get("historial") or [])))
+                   historial=list(reversed(historial)))
 
 
 @app.delete("/api/suscripciones/<sid>")
@@ -351,6 +352,16 @@ def _autorizado() -> bool:
     # Solo por cabecera: un ?clave= en la URL queda en logs e historiales
     dado = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
     return hmac.compare_digest(dado.encode(), secreto.encode())
+
+
+def sacar_historial(db, estado: dict) -> None:
+    """El historial de avisos va en un hash aparte y se escribe solo cuando hay un evento.
+    Así el estado que se lee y escribe en cada ciclo queda chico (~250 bytes por ubicación)."""
+    for clave, ev in estado.get("vigias", {}).items():
+        nuevos = ev.pop("historial", None)
+        if nuevos:
+            lista = json.loads(db.hget(alm.CLAVE_HISTORIAL, clave) or "[]") + nuevos
+            db.hset(alm.CLAVE_HISTORIAL, clave, json.dumps(lista[-mg.MAX_HISTORIAL:]))
 
 
 def _borrar_prueba(db, subs: dict) -> None:
@@ -396,10 +407,19 @@ def check():
                        "omitido": "No hay suscripciones"}
             db.set(alm.CLAVE_RESUMEN, json.dumps(publico))
             return jsonify(ok=True, **publico), 200
-        estado = json.loads(db.get(alm.CLAVE_ESTADO) or "{}")
+        texto_estado = db.get(alm.CLAVE_ESTADO) or "{}"
+        estado = json.loads(texto_estado)
+        antes = json.dumps(estado, sort_keys=True)
+        claves_antes = set(estado.get("vigias", {}))
+        sacar_historial(db, estado)          # migra el historial que quedaba dentro del estado
         forzar = request.args.get("forzar") == "1"
         resumen = mg.procesar(CFG, vigias, estado, lambda: mg.descargar(CFG), forzar=forzar)
-        db.set(alm.CLAVE_ESTADO, json.dumps(estado))
+        sacar_historial(db, estado)          # eventos nuevos de este ciclo
+        for clave in claves_antes - set(estado.get("vigias", {})):
+            db.hdel(alm.CLAVE_HISTORIAL, clave)   # ubicaciones dadas de baja
+        despues = json.dumps(estado, sort_keys=True)
+        if despues != antes:
+            db.set(alm.CLAVE_ESTADO, despues)
         publico = {"momento": datetime.now(timezone.utc).isoformat(), "hora_radar": resumen["hora_radar"],
                    "fuente": resumen["fuente"], "suscripciones": len(vigias),
                    "en_alerta": sum(1 for u in resumen["ubicaciones"] if u["nivel"] > 0),

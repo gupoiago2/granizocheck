@@ -14,6 +14,7 @@ from PIL import Image
 RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 import monitor_granizo as mg  # noqa: E402
+import almacenamiento as alm  # noqa: E402
 
 # Chacras de Coria, Luján de Cuyo
 LAT, LON = -32.9863, -68.8822
@@ -606,3 +607,91 @@ def test_borra_solo_la_suscripcion_de_prueba():
             "c": json.dumps({"nombre": "Casa", "alta": "2026-12-08T15:00:00+00:00"})}
     db = Db(); aplicacion._borrar_prueba(db, subs)
     assert db.borrados == ["a"] and set(subs) == {"b", "c"}
+
+
+# --- historial aparte y envíos en paralelo -----------------------------------
+def test_historial_fuera_del_estado_y_migracion(cliente, monkeypatch, tmp_path):
+    import app as aplicacion
+    r = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "nombre": "Casa"})
+    sid = r.get_json()["id"]
+    db = aplicacion._db()
+    clave = vigia().clave
+    # estado con el formato viejo: historial adentro
+    viejo = {"vigias": {clave: {"nivel_activo": 0, "historial": [{"momento": "2026-12-07T20:00:00+00:00",
+                                                                  "tipo": "fin"}]}}}
+    db.set(alm.CLAVE_ESTADO, json.dumps(viejo))
+    a = lienzo()
+    mancha(a, punto_a(3, 0), 3, DBZ[60])
+
+    def con_previa(c):
+        x = capas(a)
+        x.previa = capas(a)
+        return x
+    monkeypatch.setattr(mg, "descargar", con_previa)
+    cliente.get("/api/check", headers={"Authorization": "Bearer secreto-de-prueba"})
+    estado = json.loads(db.get(alm.CLAVE_ESTADO))
+    assert "historial" not in estado["vigias"][clave]                       # el estado queda chico
+    tipos = [e["tipo"] for e in json.loads(db.hget(alm.CLAVE_HISTORIAL, clave))]
+    assert tipos == ["fin", "alerta"]                                         # migrado + nuevo
+    h = cliente.get(f"/api/suscripciones/{sid}").get_json()
+    assert [e["tipo"] for e in h["historial"]] == ["alerta", "fin"]
+    # baja: al ciclo siguiente se borra su historial
+    cliente.delete(f"/api/suscripciones/{sid}")
+    r2 = cliente.post("/api/suscripciones", json={"lat": LAT + 0.1, "lon": LON, "nombre": "Otra"})
+    cliente.get("/api/check?forzar=1", headers={"Authorization": "Bearer secreto-de-prueba"})
+    assert db.hget(alm.CLAVE_HISTORIAL, clave) is None
+
+
+def test_estado_no_se_reescribe_si_no_cambio(cliente, monkeypatch):
+    import app as aplicacion
+    cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "nombre": "Casa"})
+    c = capas(lienzo())
+    monkeypatch.setattr(mg, "descargar", lambda cfg: c)
+    cliente.get("/api/check", headers={"Authorization": "Bearer secreto-de-prueba"})
+    db = aplicacion._db()
+    escritos = []
+    original = type(db).set
+    monkeypatch.setattr(type(db), "set", lambda self, k, v: escritos.append(k) or original(self, k, v))
+    cliente.get("/api/check", headers={"Authorization": "Bearer secreto-de-prueba"})   # misma imagen
+    assert alm.CLAVE_ESTADO not in escritos
+
+
+def test_envios_en_paralelo_con_tope_ntfy(monkeypatch):
+    import threading
+    import time as t
+    activos, maximo, mandados = [0], [0], []
+    candado = threading.Lock()
+
+    def lento(topic, titulo, *a, **k):
+        with candado:
+            activos[0] += 1; maximo[0] = max(maximo[0], activos[0])
+        t.sleep(0.1)
+        with candado:
+            activos[0] -= 1; mandados.append(titulo)
+        return True
+    monkeypatch.setattr(mg, "enviar_ntfy", lento)
+    hechos = []
+    envios = [mg.Envio(mg.Vigia(f"v{i}", LAT, LON, ntfy_topic=f"granizo-t{i}"), f"aviso {i}", "c", None,
+                       5 if i % 2 else 2, "x", lambda i=i: hechos.append(i)) for i in range(12)]
+    c = {**cfg(), "ntfy_max_por_ciclo": 8, "envios_en_paralelo": 8}
+    inicio = t.monotonic()
+    elegidos = mg.enviar_todos(envios, False, c)
+    assert t.monotonic() - inicio < 0.6 and maximo[0] > 1                # de a varios a la vez
+    assert len(elegidos) == 8 and len(mandados) == 8                      # tope de ntfy por ciclo
+    assert all(e.prioridad == 5 for e in elegidos[:6])                    # primero los urgentes
+    assert sorted(hechos) == sorted(int(e.titulo.split()[1]) for e in elegidos)
+
+
+def test_aviso_que_no_sale_se_reintenta(monkeypatch):
+    resultados = iter([False, True])
+    enviados = []
+    monkeypatch.setattr(mg, "enviar_ntfy", lambda *a, **k: enviados.append(a[1]) or next(resultados))
+    a = lienzo()
+    mancha(a, punto_a(3, 0), 3, DBZ[60])
+    c = capas(a)
+    c.previa = capas(a)
+    estado = {}
+    mg.procesar(cfg(), [vigia()], estado, lambda: c)
+    assert estado["vigias"][vigia().clave]["nivel_activo"] == 0             # falló: no se marca
+    mg.procesar(cfg(), [vigia()], estado, lambda: c, forzar=True)
+    assert len(enviados) == 2 and estado["vigias"][vigia().clave]["nivel_activo"] == 2

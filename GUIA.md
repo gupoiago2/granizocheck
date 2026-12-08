@@ -111,6 +111,8 @@ Alternativa a ntfy sin instalar nada. La persona elige en la página: notificaci
 
 250 MB de datos y 500.000 comandos por mes. Cada ciclo de `/api/check` usa unos 8 comandos, más 1 por cada aviso enviado. Con el cron cada 2 minutos son ~175.000 por mes; cada 1 minuto, ~350.000. No conviene bajar de 1 minuto. El archivo rota a 60 días y ocupa menos de 1 MB.
 
+El historial de avisos de cada ubicación va en el hash `granizo:historial` y se escribe solo cuando hay un aviso; el estado que se lee y escribe en cada ciclo queda en ~180 bytes por ubicación (antes ~4,5 KB con el historial adentro). Con el cron cada 2 minutos son ~1 KB por ubicación y ciclo, unos 21 MB por mes: el techo de 10 GB de ancho de banda de Upstash gratis alcanza para ~480 ubicaciones. Los avisos se mandan de a 8 a la vez (`envios_en_paralelo`) y como mucho 50 por ciclo con ntfy (`ntfy_max_por_ciclo`), primero los más urgentes; lo que no sale se reintenta en el ciclo siguiente.
+
 ## Seguridad
 
 - **Temas de ntfy:** en ntfy.sh gratis no hay temas con contraseña; quien conoce el nombre puede leer y publicar. Por eso el servidor genera temas de 128 bits al azar, que no se pueden adivinar, y no los muestra en ningún endpoint público.
