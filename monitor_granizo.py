@@ -383,6 +383,7 @@ class Resultado:
     caja_zona: tuple[int, int, int, int] = (0, 0, 0, 0)
     rayos_cerca: int = 0        # dentro de rayos_radio_km
     rayos_zona: int = 0         # dentro de toda la zona vigilada
+    cerca: bool = False         # algún núcleo dentro del círculo cercano
 
 
 def zona_vigilancia(v: Vigia, cfg: dict, alto: int = 700, ancho: int = 500):
@@ -399,8 +400,9 @@ def zona_vigilancia(v: Vigia, cfg: dict, alto: int = 700, ancho: int = 500):
     rum = (np.degrees(np.arctan2(dx_km, -dy_km)) + 360) % 360
     desde, hasta = cfg["sector_desde_grados"], cfg["sector_hasta_grados"]
     sector = (rum >= desde) & (rum <= hasta) if desde <= hasta else (rum >= desde) | (rum <= hasta)
-    zona = (d <= cfg["radio_km"]) | (sector & (d <= alcance))
-    return zona, (x0, y0, x1, y1), (vx, vy)
+    cerca = d <= cfg["radio_km"]
+    zona = cerca | (sector & (d <= alcance))
+    return zona, (x0, y0, x1, y1), (vx, vy), cerca
 
 
 def _nucleos(mapa: np.ndarray, umbral: int, minimo: int, capa: str, v: Vigia, origen) -> list[Nucleo]:
@@ -425,25 +427,31 @@ def _nucleos(mapa: np.ndarray, umbral: int, minimo: int, capa: str, v: Vigia, or
 
 def analizar(capas: Capas, v: Vigia, cfg: dict) -> Resultado:
     alto, ancho = capas.dbz.shape
-    zona, (x0, y0, x1, y1), _ = zona_vigilancia(v, cfg, alto, ancho)
+    zona, (x0, y0, x1, y1), _, cerca = zona_vigilancia(v, cfg, alto, ancho)
     res = Resultado(nivel=0, caja_zona=(x0, y0, x1, y1))
     dbz = np.where(zona, capas.dbz[y0:y1, x0:x1], 0)
     res.dbz_max = int(dbz.max()) if dbz.size else 0
+    # El nivel 2 (granizo probable) solo cuenta dentro del círculo cercano. Lo que
+    # está en la cuña lejana avisa como nivel 1. Calibrado con 12 granizadas
+    # reportadas el 7 y 8/12/2026: se detectan todas y el nivel 2 baja a la mitad.
+    dbz_cerca = np.where(cerca, dbz, 0)
     criterios = [
-        (2, dbz, cfg["nivel2_dbz"], cfg["min_px_dbz_nivel2"], "dbz"),
+        (2, dbz_cerca, cfg["nivel2_dbz"], cfg["min_px_dbz_nivel2"], "dbz"),
         (1, dbz, cfg["nivel1_dbz"], cfg["min_px_dbz_nivel1"], "dbz"),
     ]
     if capas.granizo is not None:
         gran = np.where(zona, capas.granizo[y0:y1, x0:x1], 0)
         res.granizo_max = int(gran.max()) if gran.size else 0
         criterios += [
-            (2, gran, cfg["nivel2_granizo"], cfg["min_px_granizo"], "granizo"),
+            (2, np.where(cerca, gran, 0), cfg["nivel2_granizo"], cfg["min_px_granizo"], "granizo"),
             (1, gran, cfg["nivel1_granizo"], cfg["min_px_granizo"], "granizo"),
         ]
     for nivel, mapa, umbral, minimo, capa in criterios:
         encontrados = _nucleos(mapa, umbral, minimo, capa, v, (x0, y0))
         if encontrados:
             res.nivel = max(res.nivel, nivel)
+            if any(nc.distancia_km <= cfg["radio_km"] for nc in encontrados):
+                res.cerca = True
             for nc in encontrados:   # el mismo núcleo no se lista en nivel 1 y 2
                 if not any(o.capa == nc.capa and _solapa(o.caja, nc.caja) for o in res.nucleos):
                     res.nucleos.append(nc)
@@ -856,7 +864,8 @@ def procesar(cfg: dict, vigias: list[Vigia], estado: dict, obtener, sin_enviar: 
         ev = {**json.loads(json.dumps(ESTADO_VIGIA)), **estado["vigias"].get(v.clave, {})}
         res = analizar(capas, v, cfg)
         nivel = res.nivel
-        if cfg["persistencia"] and nivel > 0:
+        # Persistencia solo para lo lejano: lo que ya está encima avisa al instante
+        if cfg["persistencia"] and nivel > 0 and not res.cerca:
             antes = analizar(capas.previa, v, cfg).nivel if capas.previa is not None else 0
             if not (antes > 0 or ev["ultimo_nivel"] > 0):
                 log.info("[%s] nivel %d en una sola imagen; espero confirmación.", v.nombre, nivel)

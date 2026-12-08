@@ -312,11 +312,32 @@ def test_ecos_fijos_se_borran():
     assert c.dbz.max() == 0
 
 
-def test_persistencia_espera_segunda_imagen(monkeypatch):
+def test_nivel2_solo_cerca_y_cuna_avisa_nivel1():
+    a = lienzo()
+    mancha(a, punto_a(35, 240), 3, DBZ[60])            # en la cuña lejana
+    assert mg.analizar(capas(a), vigia(), cfg()).nivel == 1
+    b = lienzo()
+    mancha(b, punto_a(8, 240), 3, DBZ[60])             # dentro de los 15 km
+    r = mg.analizar(capas(b), vigia(), cfg())
+    assert r.nivel == 2 and r.cerca
+
+
+def test_tormenta_encima_avisa_sin_esperar(monkeypatch):
     enviados = []
     monkeypatch.setattr(mg, "enviar_ntfy", lambda *a, **k: enviados.append(a[1]) or True)
     a = lienzo()
     mancha(a, punto_a(3, 0), 3, DBZ[60])
+    c = capas(a)
+    c.previa = capas(lienzo())
+    mg.procesar(cfg(), [vigia()], {}, lambda: c)
+    assert len(enviados) == 1
+
+
+def test_persistencia_espera_segunda_imagen(monkeypatch):
+    enviados = []
+    monkeypatch.setattr(mg, "enviar_ntfy", lambda *a, **k: enviados.append(a[1]) or True)
+    a = lienzo()
+    mancha(a, punto_a(35, 240), 3, DBZ[60])
     vacia = capas(lienzo())
     c = capas(a)
     c.previa = vacia

@@ -33,7 +33,11 @@ En la escala de la DACC, el fucsia y el violeta son 36–42 dBZ, es decir lluvia
 
 **Ecos fijos:** 28 píxeles que marcan 48+ dBZ aun sin tormenta (medido el 07 y 08/12 de 02 a 12 h) se borran antes de analizar (`ECOS_FIJOS`).
 
-**Persistencia:** un nivel cuenta solo si también se ve en la imagen de ~6 min antes (o en la consulta anterior). Evita avisos por un cuadro suelto.
+**Nivel 2 solo cerca:** el nivel 2 (granizo probable) cuenta solo dentro del círculo de 15 km. Un núcleo fuerte en la cuña lejana avisa como nivel 1.
+
+**Persistencia:** un núcleo lejano (en la cuña) cuenta solo si también se ve en la imagen de ~6 min antes, para evitar avisos por un cuadro suelto. Lo que ya está a menos de 15 km avisa al instante.
+
+**Contraste con granizo real** (12 reportes del 7 y 8/12, ver `/mnt/project-files/relevamiento-granizo/`): las 12 granizadas tuvieron aviso, la mayoría 30 a 120 min antes. En los lugares con granizo fuerte (Santa Rosa, El Nihuil, San Rafael, Rivadavia) el radar marcó 57 a 65 dBZ y 90 % de probabilidad a menos de 5 km. El granizo chico de Gran Mendoza solo llegó a 51 a 54 dBZ (nivel 1). Con nivel 2 solo cerca, los avisos de nivel 2 por lugar bajaron de 2,3 a 1,25. El 08/12 en El Challao, los "60 dBZ" fijos eran un eco de terreno que ya se filtra.
 
 **Avisos:**
 - Si sube el nivel, avisa al instante.
