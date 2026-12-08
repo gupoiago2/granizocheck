@@ -283,7 +283,7 @@ $("btnBaja").onclick = async () => {
 cargarRadar();
 
 
-// --- Ayuda no invasiva: globos ⓘ, ventana "¿Cómo funciona?" y aviso de primera visita
+// --- Ayuda no invasiva: globos (i) y ventana "¿Cómo funciona?"
 const globo = $("globo");
 let globoDe = null;
 function mostrarGlobo(btn) {
@@ -305,11 +305,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") ocultarGlobo
 window.addEventListener("scroll", ocultarGlobo, true);
 
 const ayuda = $("ayuda");
-function cerrarPrimeraVez() { $("primeraVez").hidden = true; try { localStorage.setItem("granizo_ayuda_vista", "1"); } catch (e) {} }
-function abrirAyuda() { ayuda.showModal(); cerrarPrimeraVez(); }
+function abrirAyuda() { ayuda.showModal(); }
 $("btnAyuda").onclick = abrirAyuda;
-$("abrirAyuda2").onclick = abrirAyuda;
 $("cerrarAyuda").onclick = () => ayuda.close();
-$("cerrarPrimeraVez").onclick = cerrarPrimeraVez;
 ayuda.addEventListener("click", e => { if (e.target === ayuda) ayuda.close(); });   // tocar afuera cierra
-try { if (!localStorage.getItem("granizo_ayuda_vista")) $("primeraVez").hidden = false; } catch (e) {}

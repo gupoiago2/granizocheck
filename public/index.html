@@ -17,9 +17,12 @@
   :root { --borde:#d6dae1; --texto:#1d2430; --suave:#5c6675; --acento:#1f5fd1; --error:#b42318; --ok:#127a3a; }
   * { box-sizing:border-box; }
   body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--texto); background:#f5f6f8; }
-  .app { display:grid; grid-template-columns:minmax(300px,380px) 1fr; height:100vh; }
-  aside { padding:20px; overflow:auto; background:#fff; border-right:1px solid var(--borde); }
-  #mapa { height:100%; }
+  .app { display:grid; grid-template-columns:minmax(300px,380px) 1fr; grid-template-rows:1fr auto;
+         grid-template-areas:"panel mapa" "pie mapa"; height:100vh; }
+  aside { grid-area:panel; min-height:0; padding:20px; overflow:auto; background:#fff; border-right:1px solid var(--borde); }
+  #mapa { grid-area:mapa; height:100%; }
+  .pie { grid-area:pie; margin:0; padding:10px 20px 12px; font-size:12px; color:var(--suave); background:#fff;
+         border-right:1px solid var(--borde); border-top:1px solid var(--borde); }
   h1 { font-size:20px; margin:0 0 4px; }
   h2 { font-size:15px; margin:22px 0 8px; }
   p.sub { color:var(--suave); margin:0 0 16px; }
@@ -42,12 +45,12 @@
   .capas { display:flex; gap:6px; margin-top:8px; }
   .titulo { display:flex; align-items:center; justify-content:space-between; gap:8px; }
   button.link { background:none; color:var(--acento); padding:4px 0; font-weight:600; }
-  button.info { background:none; color:var(--suave); padding:0 4px; font-size:14px; font-weight:400; vertical-align:middle; }
+  button.info { display:inline-flex; align-items:center; justify-content:center; width:17px; height:17px; padding:0;
+                margin-left:4px; border:1.5px solid #9aa3b0; border-radius:50%; background:#fff; color:#5c6675;
+                font:italic 700 11px/1 Georgia,"Times New Roman",serif; vertical-align:-3px; cursor:help; }
+  button.info:hover, button.info:focus-visible { border-color:var(--acento); color:var(--acento); outline:none; }
   #globo { position:fixed; z-index:2000; max-width:280px; background:#1d2430; color:#fff; font-size:13px; line-height:1.4;
            padding:8px 10px; border-radius:8px; box-shadow:0 4px 14px rgba(0,0,0,.2); }
-  #primeraVez { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:0 0 12px; padding:8px 10px;
-                border-radius:8px; background:#eef4ff; font-size:14px; }
-  #primeraVez button { padding:2px 6px; background:none; color:var(--suave); }
   dialog { max-width:560px; width:calc(100% - 32px); border:0; border-radius:12px; padding:0; color:var(--texto); }
   dialog::backdrop { background:rgba(20,24,32,.45); }
   dialog .cuerpo { padding:20px 22px; max-height:80vh; overflow:auto; }
@@ -62,18 +65,19 @@
   .historial { list-style:none; padding:0; margin:8px 0 0; font-size:14px; }
   .historial li { padding:6px 0; border-bottom:1px solid var(--borde); }
   .historial small { color:var(--suave); display:block; }
-  @media (max-width:760px) { .app { grid-template-columns:1fr; grid-template-rows:auto 60vh; height:auto; }
-    aside { border-right:0; border-bottom:1px solid var(--borde); } #mapa { height:60vh; } }
+  @media (max-width:760px) { .app { grid-template-columns:1fr; grid-template-rows:auto 60vh auto;
+      grid-template-areas:"panel" "mapa" "pie"; height:auto; }
+    aside { border-right:0; border-bottom:1px solid var(--borde); } #mapa { height:60vh; }
+    .pie { border-right:0; } }
 </style>
 </head>
 <body>
 <div class="app">
   <aside>
     <div class="titulo"><h1>Alerta de granizo</h1><button type="button" id="btnAyuda" class="link">¿Cómo funciona?</button></div>
-    <div id="primeraVez" hidden><span>¿Primera vez? <button type="button" id="abrirAyuda2" class="link" style="padding:0;color:var(--acento)">Mirá cómo funciona</button> (1 minuto).</span><button type="button" id="cerrarPrimeraVez" aria-label="No mostrar más">✕</button></div>
     <p class="sub">Elegí el lugar a vigilar dentro de Mendoza y recibí avisos de tormenta y granizo en este dispositivo o con la app ntfy.</p>
 
-    <label for="buscar">Buscar dirección o localidad <button type="button" class="info" aria-label="Ayuda" data-ayuda="Escribí una calle, barrio o localidad de Mendoza y elegí un resultado. También podés tocar el mapa o usar tu ubicación actual. Solo se aceptan lugares dentro de Mendoza.">ⓘ</button></label>
+    <label for="buscar">Buscar dirección o localidad <button type="button" class="info" aria-label="Ayuda" data-ayuda="Escribí una calle, barrio o localidad de Mendoza y elegí un resultado. También podés tocar el mapa o usar tu ubicación actual. Solo se aceptan lugares dentro de Mendoza.">i</button></label>
     <div class="fila">
       <input id="buscar" placeholder="Ej.: San Martín 1200, Luján de Cuyo" autocomplete="off">
       <button id="btnBuscar" class="sec">Buscar</button>
@@ -82,10 +86,10 @@
     <div class="fila" style="margin-top:8px"><button id="btnGps" class="sec">📍 Usar mi ubicación</button></div>
     <div class="ubic" id="ubic">También podés hacer clic en el mapa.</div>
 
-    <label for="nombre">Nombre del lugar <button type="button" class="info" aria-label="Ayuda" data-ayuda="Un nombre corto para reconocer el aviso, por ejemplo Casa o Finca norte. Aparece en el título de cada notificación.">ⓘ</button></label>
+    <label for="nombre">Nombre del lugar <button type="button" class="info" aria-label="Ayuda" data-ayuda="Un nombre corto para reconocer el aviso, por ejemplo Casa o Finca norte. Aparece en el título de cada notificación.">i</button></label>
     <input id="nombre" maxlength="40" placeholder="Ej.: Casa, Finca, Viñedo norte">
 
-    <label>¿Cómo querés recibir los avisos? <button type="button" class="info" aria-label="Ayuda" data-ayuda="Notificaciones del navegador: llegan a este dispositivo sin instalar nada. App ntfy: más insistente (puede sonar aunque el celular esté en silencio si lo configurás) y sirve en cualquier celular. Podés elegir las dos.">ⓘ</button></label>
+    <label>¿Cómo querés recibir los avisos? <button type="button" class="info" aria-label="Ayuda" data-ayuda="Notificaciones del navegador: llegan a este dispositivo sin instalar nada. App ntfy: más insistente (puede sonar aunque el celular esté en silencio si lo configurás) y sirve en cualquier celular. Podés elegir las dos.">i</button></label>
     <label class="opcion"><input type="checkbox" id="canalPush"> Notificaciones en este dispositivo</label>
     <div id="notaPush" class="leyenda" style="margin:2px 0 6px 24px"></div>
     <label class="opcion"><input type="checkbox" id="canalNtfy"> App ntfy (Android o iPhone)</label>
@@ -94,7 +98,7 @@
     <button id="btnSuscribir" disabled style="margin-top:8px;width:100%">Suscribirme</button>
     <div class="msg" id="msg"></div>
 
-    <h2>Mis avisos <button type="button" class="info" aria-label="Ayuda" data-ayuda="Con el código que te dimos al suscribirte podés ver los últimos avisos de tu ubicación o darte de baja. Guardalo: no se puede recuperar.">ⓘ</button></h2>
+    <h2>Mis avisos <button type="button" class="info" aria-label="Ayuda" data-ayuda="Con el código que te dimos al suscribirte podés ver los últimos avisos de tu ubicación o darte de baja. Guardalo: no se puede recuperar.">i</button></h2>
     <input id="codigoBaja" placeholder="Código que recibiste al suscribirte" autocomplete="off">
     <div class="fila" style="margin-top:8px">
       <button id="btnHistorial" class="sec">Ver historial</button>
@@ -104,13 +108,13 @@
     <ul id="historial" class="historial"></ul>
 
     <div class="leyenda">
-      <div class="capas"><button id="capaDbz" class="sec">Reflectividad</button><button id="capaGranizo" class="sec">Prob. granizo</button><button type="button" class="info" aria-label="Ayuda" data-ayuda="Reflectividad: intensidad de la lluvia; amarillo y naranja (48 dBZ o más) es tormenta fuerte, rojo (57 o más) puede traer granizo. Prob. granizo: estimación de la DACC, de verde (50 %) a rojo (90 % o más). La imagen se actualiza sola cada 2 minutos.">ⓘ</button></div>
+      <div class="capas"><button id="capaDbz" class="sec">Reflectividad</button><button id="capaGranizo" class="sec">Prob. granizo</button><button type="button" class="info" aria-label="Ayuda" data-ayuda="Reflectividad: intensidad de la lluvia; amarillo y naranja (48 dBZ o más) es tormenta fuerte, rojo (57 o más) puede traer granizo. Prob. granizo: estimación de la DACC, de verde (50 %) a rojo (90 % o más). La imagen se actualiza sola cada 2 minutos.">i</button></div>
       <p id="horaRadar"></p>
-      <p>Datos del radar: Dirección de Agricultura y Contingencias Climáticas de Mendoza. Búsqueda: © OpenStreetMap / Nominatim.
-      Esto es una prueba de concepto: no reemplaza los avisos oficiales.</p>
     </div>
   </aside>
   <div id="mapa"></div>
+  <p class="pie">Datos del radar: Dirección de Agricultura y Contingencias Climáticas de Mendoza. Búsqueda: © OpenStreetMap / Nominatim.
+      Esto es una prueba de concepto: no reemplaza los avisos oficiales.</p>
 </div>
 
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
