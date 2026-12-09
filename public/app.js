@@ -192,7 +192,7 @@ L.DomEvent.disableScrollPropagation($("menuCapas")); L.DomEvent.disableScrollPro
 // --- Reportes de usuarios ---------------------------------------------------------
 // Aparecen si el radar vio una tormenta fuerte cerca a esa hora, o si hay dos reportes
 // independientes cerca ("sin confirmar por radar"). Nunca disparan alertas.
-let reportes = [], marcasReportes = null;
+let reportes = [], marcasReportes = null, reportesActivos = true;
 const TAMANO = { arveja: "chico (arveja)", uva: "mediano (uva)", nuez: "grande (nuez o más)" };
 const haceTexto = (m) => m < 60 ? `hace ${Math.max(1, m)} min` : `hace ${Math.round(m / 60)} h`;
 
@@ -200,8 +200,13 @@ async function cargarReportes() {
   try {
     const r = await fetch("/api/reportes");
     if (!r.ok) return;
-    reportes = (await r.json()).reportes || [];
+    const d = await r.json();
+    reportes = d.reportes || [];
+    reportesActivos = d.activo !== false;
   } catch (e) { return; }
+  // Interruptor del servidor: si los reportes están pausados, no se ofrece reportar ni la capa
+  $("capaReportes").hidden = $("sepReportes").hidden = !reportesActivos;
+  document.querySelector(".reportar").hidden = !reportesActivos;
   pintarReportes();
 }
 function pintarReportes() {

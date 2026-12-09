@@ -448,6 +448,8 @@ def reportar():
     if tam not in rep.TAMANOS or cuando not in rep.CUANDO:
         return jsonify(error="Elegí el tamaño y cuándo cayó."), 400
     db = _db()
+    if not rep.activos(db):
+        return jsonify(error="Los reportes están pausados por el momento."), 503
     if _excede(db, "reporte", REPORTES_POR_IP_HORA):
         return _demasiados()
     texto = db.hget(alm.CLAVE_SUSCRIPCIONES, sid) if ID_VALIDO.match(sid) else None
@@ -504,13 +506,15 @@ def ver_reportes():
     if time.time() - _cache_reportes["t"] > 60 or _cache_reportes["datos"] is None:
         db = _db()
         lista = []
-        for texto in db.hgetall(rep.CLAVE_RECIENTES).values():
+        for texto in (db.hgetall(rep.CLAVE_RECIENTES).values() if rep.activos(db) else []):
             try:
                 lista.append(json.loads(texto))
             except (TypeError, ValueError):
                 pass
-        _cache_reportes.update(t=time.time(), datos=rep.visibles(lista, datetime.now(timezone.utc)))
-    resp = jsonify(reportes=_cache_reportes["datos"], horas=rep.MAPA_HORAS,
+        activo = rep.activos(db)
+        _cache_reportes.update(t=time.time(), activo=activo,
+                               datos=rep.visibles(lista, datetime.now(timezone.utc)) if activo else [])
+    resp = jsonify(reportes=_cache_reportes["datos"], activo=_cache_reportes.get("activo", True), horas=rep.MAPA_HORAS,
                    aviso="Reportes de personas suscriptas. No son datos oficiales.")
     # La CDN de Vercel lo sirve 1 min sin volver a Redis (cuida el cupo gratis de Upstash)
     resp.headers["Cache-Control"] = "public, max-age=60, s-maxage=60"

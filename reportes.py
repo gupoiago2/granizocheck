@@ -26,6 +26,7 @@ import monitor_granizo as mg
 
 CLAVE_RECIENTES = "granizo:reportes:recientes"   # hash id -> JSON (últimas 24 h)
 CLAVE_ARCHIVO = "granizo:reportes:archivo"       # hash AAAAMMDD-id -> JSON (día operativo)
+CLAVE_ACTIVO = "granizo:reportes:activo"         # interruptor: "0" apaga los reportes; si falta, encendidos
 CLAVE_REPUTACION = "granizo:reportes:reputacion"  # hash código (hash) -> reportes que coincidieron con la DACC
 
 RADIO_REPORTE_KM = 10      # distancia máxima entre el reporte y el lugar suscripto
@@ -230,3 +231,11 @@ def redondear(x: float) -> float:
 
 def km_entre(a_lat, a_lon, b_lat, b_lon) -> float:
     return mg.distancia_km(a_lat, a_lon, b_lat, b_lon) if all(map(math.isfinite, (a_lat, a_lon, b_lat, b_lon))) else 1e9
+
+
+def activos(db) -> bool:
+    """Interruptor en Redis: SET granizo:reportes:activo 0 los apaga; cualquier otro valor o nada, encendidos."""
+    try:
+        return str(db.get(CLAVE_ACTIVO) or "1").strip() != "0"
+    except Exception:
+        return True

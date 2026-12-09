@@ -154,7 +154,8 @@ línea "Lugar cambiado"; el estado de alerta arranca de cero en el lugar nuevo. 
 Solo Lucide, con su nombre vigente. El sprite de `public/index.html` se genera con
 `herramientas/iconos_lucide.py` a partir de `lucide-static` (ver el encabezado del script).
 
-## Reportes de granizo de usuarios (rama claude/reportes-usuarios, sin publicar)
+## Reportes de granizo de usuarios
+- Interruptor: en la consola de Upstash, `SET granizo:reportes:activo 0` los apaga (sin desplegar); `DEL granizo:reportes:activo` o `SET ... 1` los vuelve a encender. Tarda hasta 1 min por la caché.
 - `POST /api/reportes` {codigo, tam: arveja|uva|nuez, cuando: ahora|30min|1h|3h|anoche|24h, lat?, lon?}. Solo suscripciones con 24 h o más, a menos de 10 km de su lugar.
 - Se compara con el radar a esa hora (`reportes.verificar_radar`): ventanas cortas con imágenes sueltas (hasta 8), largas con el acumulado del día. Con >= 45 dBZ o probabilidad de granizo a menos de 10 km se muestra enseguida ("radar"); si no, queda "sin confirmar" y se muestra solo con otro reporte de otro código y otra conexión a menos de 5 km y 60 min. Nunca se descarta.
 - Límites: 1 reporte cada 30 min por código, 3 por hora por conexión, 150 por día en total (`REPORTES_POR_IP_HORA`, `REPORTES_TOPE_DIARIO`).

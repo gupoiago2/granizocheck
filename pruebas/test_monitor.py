@@ -945,3 +945,19 @@ def test_manga_de_ayer():
            "20261209": ["010000_dbz.png"]}
     url, hora = aplicacion.manga_de_ayer(idx, datetime(2026, 12, 9, 1, 30, tzinfo=timezone.utc))
     assert url.endswith("20261208/030000_granizo_manga.png")           # cierre del día 7 (11 UTC 7 -> 11 UTC 8)
+
+
+def test_interruptor_de_reportes(cliente, monkeypatch):
+    import app as aplicacion
+    _radar_falso(monkeypatch, True)
+    sid = _alta_vieja(cliente)
+    db = aplicacion._db()
+    db.set(rep.CLAVE_ACTIVO, "0")
+    r = cliente.post("/api/reportes", json={"codigo": sid, "tam": "uva", "cuando": "ahora"})
+    assert r.status_code == 503
+    aplicacion._cache_reportes["t"] = 0
+    assert cliente.get("/api/reportes").get_json()["activo"] is False
+    db.set(rep.CLAVE_ACTIVO, "1")
+    assert cliente.post("/api/reportes", json={"codigo": sid, "tam": "uva", "cuando": "ahora"}).status_code == 201
+    aplicacion._cache_reportes["t"] = 0
+    assert cliente.get("/api/reportes").get_json()["activo"] is True
