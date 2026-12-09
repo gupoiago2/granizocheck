@@ -94,8 +94,9 @@ function pintarEscala() {
 
 // El día operativo de la DACC va de 8:00 a 7:59 hora Argentina
 function rangoDia() {
-  if (!cfg.hora) return "desde las 8:00";
-  const h = new Date(cfg.hora), hora = h.toLocaleTimeString("es-AR", ART);
+  const ref = cfg.granizo_dia_hora || cfg.hora;
+  if (!ref) return "desde las 8:00";
+  const h = new Date(ref), hora = h.toLocaleTimeString("es-AR", ART);
   const hArg = Number(h.toLocaleString("en-US", { hour: "numeric", hourCycle: "h23", timeZone: ZONA_ART }));
   return (hArg < 8 ? "desde ayer a las 8:00" : "desde las 8:00") + ` hasta las ${hora}`;
 }
@@ -114,7 +115,11 @@ function pintarZonas() {
   est.hidden = tipoCapa === "dbz";
   est.classList.toggle("historico", tipoCapa === "dia");
   mostrarSello();
-  if (tipoCapa === "dia") { est.textContent = "No es en vivo: muestra todo lo que tuvo probabilidad de granizo hoy, aunque ya haya pasado."; return; }
+  if (tipoCapa === "dia") {
+    est.textContent = cfg.granizo_dia ? "No es en vivo: incluye tormentas que ya pasaron."
+                                      : "La DACC todavía no publicó el acumulado de hoy.";
+    return;
+  }
   if (tipoCapa !== "granizo") return;
   const zonas = cfg.zonas_granizo;
   if (!cfg.granizo) { est.textContent = "La DACC no publicó esta capa para la imagen actual."; return; }
@@ -307,7 +312,7 @@ async function prepararCanales() {
     const ol = el("ol");
     ["Tocá Compartir (el cuadrado con la flecha hacia arriba) en la barra de Safari.",
      "Elegí \"Agregar a inicio\" y confirmá.",
-     "Abrí \"Granizo MZA\" desde el ícono nuevo, elegí tu lugar y tocá Activar alertas.",
+     "Abrí \"GranizoCheck\" desde el ícono nuevo, elegí tu lugar y tocá Activar alertas.",
      "Aceptá el permiso de notificaciones cuando lo pida."].forEach(t => ol.appendChild(el("li", t)));
     guia.replaceChildren(el("b", "Para recibir avisos en el iPhone sin instalar apps:"), ol,
       el("small", "Si preferís no agregarla, usá la app ntfy."));

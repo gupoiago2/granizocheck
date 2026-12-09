@@ -225,11 +225,33 @@ def app_js():
     return send_from_directory(AQUI / "public", "app.js", mimetype="text/javascript", max_age=300)
 
 
+def manga_del_dia(idx: dict, ahora: datetime) -> tuple[str | None, str | None]:
+    """Último acumulado ("manga") de granizo del día operativo de la DACC (11:00 a 10:59 UTC).
+    A las 00:00 UTC la reflectividad pasa a la carpeta de la fecha nueva, pero el acumulado sigue
+    en la carpeta del día operativo (o se demora): se busca en las dos últimas carpetas el más
+    reciente que sea del día operativo en curso."""
+    inicio = ahora.replace(hour=11, minute=0, second=0, microsecond=0)
+    if ahora < inicio:
+        inicio -= timedelta(days=1)
+    mejor = None
+    for dia in sorted(idx)[-2:]:
+        for f in idx[dia]:
+            if not (f.endswith("_granizo_manga.png") and f[:6].isdigit()):
+                continue
+            try:
+                t = datetime.strptime(dia + f[:6], "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            if inicio <= t <= ahora + timedelta(minutes=5) and (mejor is None or t > mejor[0]):
+                mejor = (t, f"{mg.BASE_WEB}/{dia}/{f}")
+    return (mejor[1], mejor[0].isoformat()) if mejor else (None, None)
+
+
 @app.get("/api/radar")
 def radar():
     if time.time() - _cache_radar["t"] > 60 or not _cache_radar["datos"]:
         datos = {"limites": [[mg.LAT_S, mg.LON_O], [mg.LAT_N, mg.LON_E]],
-                 "mendoza": mg.MENDOZA, "dbz": None, "granizo": None, "granizo_dia": None, "zonas_granizo": None, "hora": None,
+                 "mendoza": mg.MENDOZA, "dbz": None, "granizo": None, "granizo_dia": None, "granizo_dia_hora": None, "zonas_granizo": None, "hora": None,
                  "radio_km": CFG["radio_km"], "margen_km": CFG["margen_aguas_arriba_km"],
                  "sector": [CFG["sector_desde_grados"], CFG["sector_hasta_grados"]]}
         try:
@@ -245,8 +267,7 @@ def radar():
                     datos["zonas_granizo"] = mg.zonas_granizo(png.content, CFG)[:30]
                 except Exception as e:
                     log.warning("No pude leer la capa de granizo: %s", type(e).__name__)
-            if f"{hhmmss}_granizo_manga.png" in idx[dia]:
-                datos["granizo_dia"] = f"{mg.BASE_WEB}/{dia}/{hhmmss}_granizo_manga.png"
+            datos["granizo_dia"], datos["granizo_dia_hora"] = manga_del_dia(idx, datetime.now(timezone.utc))
             datos["hora"] = datetime.strptime(dia + hhmmss, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc).isoformat()
         except Exception as e:
             log.warning("No pude leer el índice del radar: %s", e)

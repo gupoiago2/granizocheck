@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1b55c4">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Granizo MZA">
+<meta name="apple-mobile-web-app-title" content="GranizoCheck">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -63,10 +63,13 @@
   #resultados li .ic { color:var(--suave); margin-top:2px; }
   #resultados li:hover, #resultados li:focus { background:var(--hueco); outline:none; }
 
-  .capa-btn { position:absolute; z-index:1000; left:12px; bottom:var(--sobre-escala, 124px); display:flex; align-items:center; gap:8px;
+  .pie-mapa { position:absolute; z-index:1000; left:12px; right:12px; bottom:24px; display:flex; flex-direction:column;
+              align-items:flex-start; gap:8px; pointer-events:none; }
+  .pie-mapa > * { pointer-events:auto; }
+  .capa-btn { display:flex; align-items:center; gap:8px;
               height:44px; padding:0 14px; border:1px solid var(--linea); border-radius:999px; background:#fff; font-size:15px; font-weight:600;
               box-shadow:0 2px 10px rgba(23,32,42,.10); }
-  .menu-capas { position:absolute; z-index:1001; left:12px; bottom:calc(var(--sobre-escala, 112px) + 52px); width:min(320px, calc(100% - 24px));
+  .menu-capas { width:min(320px, 100%);
                 padding:6px; background:#fff; border:1px solid var(--linea); border-radius:14px; box-shadow:0 10px 28px rgba(23,32,42,.18); }
   .menu-capas button { width:100%; display:flex; align-items:flex-start; gap:10px; padding:10px; border:0; border-radius:10px; background:none; text-align:left; }
   .menu-capas button:hover { background:var(--hueco); }
@@ -74,7 +77,7 @@
   .menu-capas button small { display:block; font-size:13px; color:var(--suave); line-height:1.35; }
   .menu-capas .marca-sel { width:20px; color:var(--acento); visibility:hidden; margin-top:1px; }
   .menu-capas [aria-checked="true"] .marca-sel { visibility:visible; }
-  .escala { position:absolute; z-index:1000; left:12px; right:12px; bottom:24px; padding:7px 9px 8px; background:rgba(255,255,255,.96);
+  .escala { align-self:stretch; padding:7px 9px 8px; background:rgba(255,255,255,.96);
             border-radius:12px; box-shadow:0 2px 10px rgba(23,32,42,.10); }
   .grupos { display:grid; gap:4px; font-size:12px; font-weight:700; margin-bottom:3px; }
   .grupos span { border-bottom:2px solid currentColor; padding-bottom:1px; white-space:nowrap; }
@@ -215,9 +218,10 @@
     .zona-mapa { grid-column:2; grid-row:1 / span 2; height:auto; }
     .lateral { grid-column:1; grid-row:2; min-height:0; overflow:auto; border-right:1px solid var(--linea); }
     .buscador { right:auto; width:420px; }
-    .capa-btn { bottom:auto; top:68px; }
-    .menu-capas { bottom:auto; top:118px; }
-    .escala { left:auto; width:380px; }
+    .pie-mapa { display:contents; }
+    .capa-btn { position:absolute; z-index:1000; left:12px; top:68px; }
+    .menu-capas { position:absolute; z-index:1001; left:12px; top:118px; }
+    .escala { position:absolute; z-index:1000; right:12px; bottom:24px; width:380px; }
     .leaflet-top.leaflet-right { top:0; }
   }
   @media (prefers-reduced-motion:reduce) { * { transition:none !important; scroll-behavior:auto !important; } }
@@ -274,9 +278,7 @@
       </div>
       <ul id="resultados" role="listbox" aria-label="Resultados de búsqueda"></ul>
     </div>
-    <button type="button" id="btnCapas" class="capa-btn" aria-haspopup="true" aria-expanded="false" aria-controls="menuCapas">
-      <svg class="ic s"><use href="#i-layers"/></svg><span id="nombreCapa">Lluvia y tormentas</span><svg class="ic s"><use href="#i-chevron-down"/></svg>
-    </button>
+    <div class="pie-mapa">
     <div id="menuCapas" class="menu-capas" role="menu" hidden>
       <button type="button" role="menuitemradio" data-capa="dbz" aria-checked="true"><svg class="ic marca-sel"><use href="#i-check"/></svg>
         <span><b>Lluvia y tormentas</b><small>Intensidad del radar ahora. Rojo y gris: posible granizo.</small></span></button>
@@ -285,11 +287,15 @@
       <button type="button" role="menuitemradio" data-capa="dia" aria-checked="false"><svg class="ic marca-sel"><use href="#i-check"/></svg>
         <span><b>Granizo de hoy</b><small>Historial desde las 8:00, no es en vivo.</small></span></button>
     </div>
+    <button type="button" id="btnCapas" class="capa-btn" aria-haspopup="true" aria-expanded="false" aria-controls="menuCapas">
+      <svg class="ic s"><use href="#i-layers"/></svg><span id="nombreCapa">Lluvia y tormentas</span><svg class="ic s"><use href="#i-chevron-down"/></svg>
+    </button>
     <div class="escala" id="cajaEscala">
       <div id="grupos" class="grupos" aria-hidden="true"></div>
       <div id="escala" class="numeros" aria-hidden="true"></div>
       <p id="estadoCapa" hidden></p>
       <p id="horaRadar" aria-live="polite">Cargando el radar…</p>
+    </div>
     </div>
   </div>
 
@@ -396,7 +402,7 @@
     <p>Buscalo arriba del mapa, tocá el mapa o usá tu ubicación. El círculo es la zona cercana (15 km) y la cuña hacia el oeste y suroeste es de donde suelen venir las tormentas, por eso se vigila más lejos.</p>
     <h3>2. Activá las alertas</h3>
     <p><b>Notificaciones en este dispositivo</b> (lo más simple): tocá <b>Activar alertas</b> y aceptá el permiso. En Android y en la computadora funciona directo.</p>
-    <p><b>En iPhone o iPad</b> (iOS 16.4 o posterior): primero agregá esta página a la pantalla de inicio. En Safari tocá <b>Compartir</b> y después <b>Agregar a inicio</b>, abrí <b>Granizo MZA</b> desde el ícono nuevo y activá las alertas desde ahí.</p>
+    <p><b>En iPhone o iPad</b> (iOS 16.4 o posterior): primero agregá esta página a la pantalla de inicio. En Safari tocá <b>Compartir</b> y después <b>Agregar a inicio</b>, abrí <b>GranizoCheck</b> desde el ícono nuevo y activá las alertas desde ahí.</p>
     <p><b>App ntfy</b> (en "Otras opciones", más insistente):</p>
     <ol>
       <li>Instalá la app gratuita <b>ntfy</b>: <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener">Android</a> · <a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noopener">iPhone</a>.</li>

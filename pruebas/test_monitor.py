@@ -762,3 +762,18 @@ def test_editar_solo_nombre_y_errores(cliente):
     assert cliente.patch(f"/api/suscripciones/{sid}", json={"lat": -31.54, "lon": -68.53}).status_code == 400   # San Juan
     assert cliente.patch(f"/api/suscripciones/{sid}", json={"lat": "x"}).status_code == 400
     assert cliente.patch("/api/suscripciones/noexiste123", json={"nombre": "x"}).status_code == 404
+
+
+def test_manga_del_dia_sigue_en_la_carpeta_del_dia_operativo():
+    import app as aplicacion
+    from datetime import datetime, timezone
+    idx = {"20261208": ["000000_granizo_manga.png", "235800_granizo_manga.png", "235800_dbz.png"],
+           "20261209": ["013400_dbz.png", "013400_granizo.png"]}          # 01:34 UTC: sin manga en la carpeta nueva
+    url, hora = aplicacion.manga_del_dia(idx, datetime(2026, 12, 9, 1, 34, tzinfo=timezone.utc))
+    assert url.endswith("/20261208/235800_granizo_manga.png") and hora.startswith("2026-12-08T23:58")
+    # De mañana (antes de las 11 UTC) no se muestra el acumulado del día anterior a ese
+    url, _ = aplicacion.manga_del_dia({"20261208": ["000000_granizo_manga.png"]}, datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc))
+    assert url is None
+    idx["20261209"].append("013400_granizo_manga.png")
+    url, _ = aplicacion.manga_del_dia(idx, datetime(2026, 12, 9, 1, 35, tzinfo=timezone.utc))
+    assert url.endswith("/20261209/013400_granizo_manga.png")
