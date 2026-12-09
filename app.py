@@ -331,7 +331,7 @@ def ver_suscripcion(sid):
     historial = json.loads(db.hget(alm.CLAVE_HISTORIAL, v.clave) or "[]") or ev.get("historial") or []
     return jsonify(nombre=s["nombre"], lat=s["lat"], lon=s["lon"], alta=s.get("alta"),
                    departamento=s.get("departamento"), distrito=s.get("distrito"),
-                   nivel_activo=ev.get("nivel_activo", 0),
+                   nivel_activo=ev.get("nivel_activo", 0), push="push" in s, ntfy=s.get("usar_ntfy", True),
                    historial=list(reversed(historial)))
 
 
@@ -353,6 +353,62 @@ def recuperar_por_push():
         if (s.get("push") or {}).get("endpoint") == endpoint:
             return jsonify(id=sid, nombre=s["nombre"], lat=s["lat"], lon=s["lon"])
     return jsonify(error="Este dispositivo no tiene una suscripción con notificaciones."), 404
+
+
+@app.patch("/api/suscripciones/<sid>")
+def editar(sid):
+    """Cambia el lugar o el nombre sin tocar el resto de la suscripción: mismo código,
+    mismas notificaciones y mismo tema de ntfy. El historial pasa al lugar nuevo."""
+    d = request.get_json(silent=True) or {}
+    db = _db()
+    if _excede(db, "edicion", BAJAS_POR_IP_HORA):
+        return _demasiados()
+    texto = db.hget(alm.CLAVE_SUSCRIPCIONES, sid) if ID_VALIDO.match(sid) else None
+    if not texto:
+        return jsonify(error="No encontré esa suscripción."), 404
+    s = json.loads(texto)
+    try:
+        lat = float(d.get("lat", s["lat"]))
+        lon = float(d.get("lon", s["lon"]))
+    except (TypeError, ValueError):
+        return jsonify(error="Latitud o longitud inválida."), 400
+    problema = mg.validar_ubicacion(lat, lon)
+    if problema:
+        return jsonify(error=f"La ubicación {problema}."), 400
+    nombre = s["nombre"]
+    if "nombre" in d:
+        nombre = re.sub(r"[^\w .,()/-]", "", str(d.get("nombre") or ""), flags=re.UNICODE)
+        nombre = re.sub(r"\s+", " ", nombre).strip()[:40] or "Mi ubicación"
+    antes = mg.Vigia(s["nombre"], float(s["lat"]), float(s["lon"]))
+    despues = mg.Vigia(nombre, lat, lon)
+    movido = (round(lat, 5), round(lon, 5)) != (round(float(s["lat"]), 5), round(float(s["lon"]), 5))
+    s.update(nombre=nombre, lat=round(lat, 5), lon=round(lon, 5))
+    if movido:
+        dep, dis = lugar_admin(lat, lon)
+        s.pop("departamento", None); s.pop("distrito", None)
+        if dep:
+            s.update(departamento=dep, distrito=dis)
+    db.hset(alm.CLAVE_SUSCRIPCIONES, sid, json.dumps(s))
+    if antes.clave != despues.clave:
+        # El historial va atado al lugar: se copia al nuevo con una línea que marca el cambio.
+        # El estado de alerta no se copia: el lugar nuevo arranca de cero y avisa si hay tormenta.
+        historial = json.loads(db.hget(alm.CLAVE_HISTORIAL, antes.clave) or "[]")
+        if movido:
+            historial.append({"momento": datetime.now(timezone.utc).isoformat(), "nivel": 0,
+                              "titulo": f"Lugar cambiado a {nombre}", "tipo": "cambio"})
+        db.hset(alm.CLAVE_HISTORIAL, despues.clave, json.dumps(historial[-mg.MAX_HISTORIAL:]))
+        db.hdel(alm.CLAVE_HISTORIAL, antes.clave)
+    if movido:
+        v = mg.Vigia(nombre, lat, lon, ntfy_topic=s.get("ntfy_topic") if s.get("usar_ntfy", True) else None,
+                     push=s.get("push"))
+        titulo, cuerpo = "📍 Lugar actualizado", f"Ahora vigilamos {nombre}."
+        if v.push:
+            mg.enviar_push(v, titulo, cuerpo, 3)
+        if v.ntfy_topic:
+            mg.enviar_ntfy(v.ntfy_topic, titulo, cuerpo, None, 3, "round_pushpin")
+    log.info("Edición %s (%s -> %s) movido=%s", sid[:4], antes.clave, despues.clave, movido)
+    return jsonify(id=sid, nombre=nombre, lat=s["lat"], lon=s["lon"],
+                   departamento=s.get("departamento"), distrito=s.get("distrito"))
 
 
 @app.delete("/api/suscripciones/<sid>")

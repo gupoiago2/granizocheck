@@ -1,9 +1,27 @@
 "use strict";
 const NOMINATIM = "https://nominatim.openstreetmap.org";
 const $ = (id) => document.getElementById(id);
+const ZONA_ART = "America/Argentina/Mendoza";
 let cfg = null, punto = null, marcador = null, zona = [], capa = null, tipoCapa = "dbz";
 
-const mapa = L.map("mapa", { minZoom: 7 }).setView([-33.4, -68.6], 8);
+// Íconos de Lucide del sprite de index.html
+function icono(nombre, clase) {
+  const ns = "http://www.w3.org/2000/svg";
+  const s = document.createElementNS(ns, "svg"); s.setAttribute("class", "ic" + (clase ? " " + clase : ""));
+  s.setAttribute("aria-hidden", "true");
+  const u = document.createElementNS(ns, "use"); u.setAttribute("href", "#i-" + nombre); s.appendChild(u);
+  return s;
+}
+function el(tag, texto, attrs) {
+  const e = document.createElement(tag); if (texto) e.textContent = texto;
+  Object.assign(e, attrs || {}); return e;
+}
+const cuandoTexto = (iso) => new Date(iso).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short", hourCycle: "h23", timeZone: ZONA_ART });
+const ART = { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: ZONA_ART };
+
+// --- Mapa y radar ----------------------------------------------------------------
+const mapa = L.map("mapa", { minZoom: 7, zoomControl: false }).setView([-33.4, -68.6], 8);
+L.control.zoom({ position: "topright" }).addTo(mapa);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 18, attribution: "&copy; <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a>"
 }).addTo(mapa);
@@ -45,39 +63,40 @@ async function cargarRadar() {
 function mostrarHora() {
   if (!cfg || !cfg.hora) return;
   const h = new Date(cfg.hora), min = Math.round((Date.now() - h) / 60000);
-  if (tipoCapa === "dia") {
-    $("horaRadar").textContent = `Acumulado ${rangoDia()} hora Argentina. Se actualiza sola cada 2 minutos.`;
-    return;
-  }
-  $("horaRadar").textContent = "Imagen del radar: " + h.toLocaleTimeString("es-AR",
-    { hour: "2-digit", minute: "2-digit", timeZone: "America/Argentina/Mendoza" }) +
-    ` hora Argentina (hace ${min} min). Se actualiza sola cada 2 minutos.` +
-    (min > 20 ? " El radar está demorado." : "");
+  if (tipoCapa === "dia") { $("horaRadar").textContent = `Probabilidad de granizo acumulada ${rangoDia()}.`; return; }
+  $("horaRadar").textContent = (tipoCapa === "dbz" ? "Intensidad del radar (dBZ)" : "Probabilidad de granizo") +
+    " · " + h.toLocaleTimeString("es-AR", ART) + (min > 20 ? ` · demorado ${min} min` : ` · hace ${min} min`);
 }
 
+// Escala del radar con números y colores; arriba, en palabras, los mismos cortes que usan las alertas (48 y 57 dBZ)
 const ESCALAS = {
-  dbz: [["#007000", "20"], ["#1c47e8", "35"], ["#c80f86", "39"], ["#d2883b", "45"], ["#fefa03", "51"],
-        ["#fe5f05", "57"], ["#fd341c", "60"], ["#808080", "65+"]],
-  granizo: [["#006400", "50 %"], ["#9acd32", "60 %"], ["#ff7f50", "70 %"], ["#ff4500", "80 %"], ["#ff0000", "90 %"]],
+  dbz: [["#007000", "20", 1], ["#1c47e8", "35", 1], ["#c80f86", "39", 1], ["#d2883b", "45"], ["#fac431", "48"], ["#fefa03", "51"],
+        ["#fe9a58", "54"], ["#fe5f05", "57"], ["#fd341c", "60", 1], ["#808080", "65+", 1]],
+  granizo: [["#006400", "50 %", 1], ["#9acd32", "60 %"], ["#ff7f50", "70 %"], ["#ff4500", "80 %", 1], ["#ff0000", "90 %", 1]],
 };
 ESCALAS.dia = ESCALAS.granizo;
-const BOTONES = { dbz: "capaDbz", granizo: "capaGranizo", dia: "capaDia" };
+const GRUPOS_DBZ = [["Débil", 4, "g1"], ["Fuerte", 3, "g2"], ["Granizo", 3, "g3"]];
+const NOMBRES_CAPA = { dbz: "Lluvia y tormentas", granizo: "Granizo probable", dia: "Granizo de hoy" };
 const COLOR_PROB = (p) => (ESCALAS.granizo.filter(([, t]) => parseInt(t) <= p).pop() || ESCALAS.granizo[0])[0];
 let marcasGranizo = null;
 
 function pintarEscala() {
-  const caja = $("escala");
-  caja.replaceChildren(...ESCALAS[tipoCapa].map(([c, t]) => {
-    const s = document.createElement("span"); s.style.background = c; s.textContent = t; return s;
-  }));
+  const lista = ESCALAS[tipoCapa], caja = $("escala"), grupos = $("grupos");
+  caja.style.gridTemplateColumns = `repeat(${lista.length}, 1fr)`;
+  caja.replaceChildren(...lista.map(([c, t, claro]) => el("span", t, { className: claro ? "claro" : "", style: `background:${c}` })));
+  grupos.hidden = tipoCapa !== "dbz";
+  grupos.style.gridTemplateColumns = GRUPOS_DBZ.map(([, n]) => n + "fr").join(" ");
+  grupos.replaceChildren(...GRUPOS_DBZ.map(([t, , c]) => el("span", t, { className: c })));
+  $("cajaEscala").setAttribute("aria-label", tipoCapa === "dbz"
+    ? "Escala: débil de 20 a 45 dBZ, fuerte de 48 a 54, granizo de 57 en adelante"
+    : "Escala: probabilidad de granizo de 50 % a 90 % o más");
 }
 
-const ART = { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Argentina/Mendoza" };
 // El día operativo de la DACC va de 8:00 a 7:59 hora Argentina
 function rangoDia() {
   if (!cfg.hora) return "desde las 8:00";
   const h = new Date(cfg.hora), hora = h.toLocaleTimeString("es-AR", ART);
-  const hArg = Number(h.toLocaleString("en-US", { hour: "numeric", hourCycle: "h23", timeZone: "America/Argentina/Mendoza" }));
+  const hArg = Number(h.toLocaleString("en-US", { hour: "numeric", hourCycle: "h23", timeZone: ZONA_ART }));
   return (hArg < 8 ? "desde ayer a las 8:00" : "desde las 8:00") + ` hasta las ${hora}`;
 }
 let sello = null;
@@ -85,10 +104,7 @@ function mostrarSello() {
   if (sello) { mapa.removeControl(sello); sello = null; }
   if (tipoCapa !== "dia") return;
   sello = L.control({ position: "topright" });
-  sello.onAdd = () => {
-    const d = document.createElement("div"); d.className = "sello";
-    d.textContent = "🕘 Historial de hoy"; return d;
-  };
+  sello.onAdd = () => { const d = el("div", "", { className: "sello" }); d.append(icono("history", "s"), "Historial de hoy"); return d; };
   sello.addTo(mapa);
 }
 
@@ -98,25 +114,23 @@ function pintarZonas() {
   est.hidden = tipoCapa === "dbz";
   est.classList.toggle("historico", tipoCapa === "dia");
   mostrarSello();
-  if (tipoCapa === "dia") {
-    est.textContent = `Historial de hoy ${rangoDia()}. Muestra todas las zonas que tuvieron probabilidad de granizo en ese lapso, aunque la tormenta ya haya pasado. Para ver lo que pasa ahora, elegí Prob. granizo.`;
-    return;
-  }
+  if (tipoCapa === "dia") { est.textContent = "No es en vivo: muestra todo lo que tuvo probabilidad de granizo hoy, aunque ya haya pasado."; return; }
   if (tipoCapa !== "granizo") return;
   const zonas = cfg.zonas_granizo;
-  if (!cfg.granizo) { est.textContent = "La DACC no publicó la capa de probabilidad de granizo para esta imagen."; return; }
-  if (!zonas) { est.textContent = "Probabilidad de granizo de la DACC. Las zonas suelen ser chicas: acercá el mapa para verlas."; return; }
-  if (!zonas.length) { est.textContent = "Sin probabilidad de granizo en este momento. El mapa queda vacío hasta que la DACC detecte riesgo."; return; }
+  if (!cfg.granizo) { est.textContent = "La DACC no publicó esta capa para la imagen actual."; return; }
+  if (!zonas) { est.textContent = "Las zonas suelen ser chicas: acercá el mapa para verlas."; return; }
+  if (!zonas.length) { est.textContent = "Sin probabilidad de granizo en este momento."; return; }
   marcasGranizo = L.layerGroup(zonas.map((z) => L.circleMarker([z.lat, z.lon], {
     radius: 14, color: COLOR_PROB(z.prob), weight: 3, fill: true, fillColor: COLOR_PROB(z.prob), fillOpacity: 0.08, bubblingMouseEvents: false,
   }).bindTooltip(`Granizo probable: hasta ${z.prob} % (${z.km2} km²)`))).addTo(mapa);
   const max = Math.max(...zonas.map((z) => z.prob));
-  est.textContent = `${zonas.length} ${zonas.length === 1 ? "zona" : "zonas"} con probabilidad de granizo (máx. ${max} %), marcadas con un círculo. Tocá un círculo para ver el detalle.`;
+  est.textContent = `${zonas.length} ${zonas.length === 1 ? "zona" : "zonas"} con granizo probable (máx. ${max} %). Tocá un círculo para ver el detalle.`;
 }
 
 function pintarCapa() {
   const url = { dbz: cfg.dbz, granizo: cfg.granizo, dia: cfg.granizo_dia }[tipoCapa];
-  for (const [t, id] of Object.entries(BOTONES)) $(id).setAttribute("aria-pressed", tipoCapa === t);
+  $("nombreCapa").textContent = NOMBRES_CAPA[tipoCapa];
+  document.querySelectorAll("#menuCapas [data-capa]").forEach(b => b.setAttribute("aria-checked", b.dataset.capa === tipoCapa));
   pintarEscala();
   pintarZonas();
   if (!url) {
@@ -137,11 +151,27 @@ function pintarCapa() {
   img.src = url;
 }
 
-setInterval(() => { if (!document.hidden) cargarRadar(); else mostrarHora(); }, REFRESCO_MS);
+setInterval(() => {
+  if (!document.hidden) { cargarRadar(); if (actual) cargarSuscripcion(actual.id, true); } else mostrarHora();
+}, REFRESCO_MS);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && Date.now() - ultimaConsulta > 60000) cargarRadar();
+  if (!document.hidden && Date.now() - ultimaConsulta > 60000) { cargarRadar(); if (actual) cargarSuscripcion(actual.id, true); }
 });
-for (const [t, id] of Object.entries(BOTONES)) $(id).onclick = () => { tipoCapa = t; if (cfg) pintarCapa(); };
+
+// Selector de capa: un botón sobre el mapa que abre un menú corto
+function abrirMenuCapas(abrir) {
+  $("menuCapas").hidden = !abrir; $("btnCapas").setAttribute("aria-expanded", abrir);
+  if (abrir) $("menuCapas").querySelector('[aria-checked="true"]').focus();
+}
+$("btnCapas").onclick = (e) => { e.stopPropagation(); abrirMenuCapas($("menuCapas").hidden); };
+document.querySelectorAll("#menuCapas [data-capa]").forEach(b => b.onclick = () => {
+  tipoCapa = b.dataset.capa; abrirMenuCapas(false); $("btnCapas").focus(); if (cfg) pintarCapa();
+});
+document.addEventListener("click", (e) => { if (!$("menuCapas").hidden && !$("menuCapas").contains(e.target)) abrirMenuCapas(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("menuCapas").hidden) { abrirMenuCapas(false); $("btnCapas").focus(); } });
+L.DomEvent.disableClickPropagation($("btnCapas")); L.DomEvent.disableClickPropagation($("menuCapas"));
+L.DomEvent.disableClickPropagation(document.querySelector(".buscador")); L.DomEvent.disableClickPropagation($("cajaEscala"));
+L.DomEvent.disableScrollPropagation($("menuCapas")); L.DomEvent.disableScrollPropagation(document.querySelector(".buscador"));
 
 function destino(lat, lon, km, rumbo) {
   const R = 6371, d = km / R, b = rumbo * Math.PI / 180, p1 = lat * Math.PI / 180, l1 = lon * Math.PI / 180;
@@ -153,17 +183,28 @@ function destino(lat, lon, km, rumbo) {
 function dibujarZona(lat, lon) {
   zona.forEach(z => mapa.removeLayer(z)); zona = [];
   if (!cfg) return;
-  zona.push(L.circle([lat, lon], { radius: cfg.radio_km * 1000, color: "#1f5fd1", weight: 2, fillOpacity: 0.05 }).addTo(mapa));
+  zona.push(L.circle([lat, lon], { radius: cfg.radio_km * 1000, color: "#1b55c4", weight: 2, fillOpacity: 0.05 }).addTo(mapa));
   const [desde, hasta] = cfg.sector, alcance = cfg.radio_km + cfg.margen_km, pts = [[lat, lon]];
   for (let a = desde; a <= hasta; a += 5) pts.push(destino(lat, lon, alcance, a));
   pts.push(destino(lat, lon, alcance, hasta));
-  zona.push(L.polygon(pts, { color: "#1f5fd1", weight: 1, dashArray: "4 4", fillOpacity: 0.04 }).addTo(mapa));
+  zona.push(L.polygon(pts, { color: "#1b55c4", weight: 1, dashArray: "4 4", fillOpacity: 0.04 }).addTo(mapa));
+}
+// Marcador con el ícono map-pin de Lucide, igual que en el resto de la página
+const ICONO_LUGAR = L.divIcon({ className: "pin-lugar", iconSize: [36, 36], iconAnchor: [18, 34],
+  html: '<svg class="ic" aria-hidden="true"><use href="#i-map-pin"/></svg>' });
+function ponerMarcador(lat, lon) {
+  if (marcador) marcador.setLatLng([lat, lon]); else marcador = L.marker([lat, lon], { keyboard: false, icon: ICONO_LUGAR }).addTo(mapa);
+  dibujarZona(lat, lon);
 }
 
+// --- Elegir el lugar ---------------------------------------------------------------
 async function elegir(lat, lon, etiqueta) {
+  // Con un lugar activo, elegir otro punto abre la edición con ese punto
+  if (modo === "activo") entrarEdicion();
+  abrirTarjeta(true);
   $("msg").textContent = ""; punto = null;
   if (cfg && lat < cfg.limites[0][0]) {
-    mostrarUbic("Esa zona del sur de Mendoza (sur de Malargüe) todavía no tiene cobertura de radar, así que no podríamos avisarte. Elegí un punto más al norte.", true);
+    mostrarUbic("Esa zona del sur de Mendoza (sur de Malargüe) todavía no tiene radar, así que no podríamos avisarte. Elegí un punto más al norte.", true);
     return;
   }
   if (cfg && !dentroDe(cfg.limites, lat, lon)) { mostrarUbic("Ese punto queda fuera de la cobertura del radar.", true); return; }
@@ -175,66 +216,64 @@ async function elegir(lat, lon, etiqueta) {
     const iso = d.address && d.address["ISO3166-2-lvl4"];
     const m = cfg.mendoza;
     enMendoza = iso ? iso === "AR-M" : (lat >= m.lat_min && lat <= m.lat_max && lon >= m.lon_min && lon <= m.lon_max);
-    nombreLugar = nombreLugar || d.display_name;
+    nombreLugar = nombreLugar || corto(d.display_name);
   } catch (e) {
     const m = cfg.mendoza; enMendoza = lat >= m.lat_min && lat <= m.lat_max && lon >= m.lon_min && lon <= m.lon_max;
   }
   if (!enMendoza) { mostrarUbic("Ese punto no está en la provincia de Mendoza. Elegí otro.", true); return; }
   punto = { lat: +lat.toFixed(5), lon: +lon.toFixed(5) };
-  if (marcador) marcador.setLatLng([lat, lon]); else marcador = L.marker([lat, lon]).addTo(mapa);
-  dibujarZona(lat, lon);
-  mostrarUbic(nombreLugar || "Punto elegido",
-    `${punto.lat}, ${punto.lon} · el círculo es la zona cercana y la cuña, el margen hacia el oeste/suroeste.`);
-  $("btnSuscribir").disabled = false;
+  ponerMarcador(lat, lon);
+  mostrarUbic(nombreLugar || "Punto elegido", `${punto.lat.toFixed(3)} · ${punto.lon.toFixed(3)}`);
+  if (modo === "nuevo") $("nombre").focus({ preventScroll: true });
 }
+// "Calle 123, Barrio, Distrito, Departamento, Mendoza, M5500, Argentina" → las dos primeras partes
+const corto = (t) => (t || "").split(",").map(s => s.trim()).filter(s => s && !/^(Argentina|Mendoza|M?\d{4}\w*)$/.test(s)).slice(0, 2).join(", ");
 
 // Siempre textContent: el nombre del lugar viene de Nominatim y no se interpreta como HTML
 function mostrarUbic(texto, detalleOError) {
-  const u = $("ubic"); u.textContent = texto;
-  const error = detalleOError === true;
-  if (typeof detalleOError === "string") {
-    u.appendChild(document.createElement("br"));
-    const s = document.createElement("small"); s.textContent = detalleOError; u.appendChild(s);
-  }
-  u.style.color = error ? "var(--error)" : "";
-}
-
-function el(tag, texto, attrs) {
-  const e = document.createElement(tag); if (texto) e.textContent = texto;
-  Object.assign(e, attrs || {}); return e;
+  const u = $("ubic"), error = detalleOError === true;
+  u.className = "elegido" + (error ? " error" : (typeof detalleOError === "string" ? " listo" : ""));
+  const cuerpo = el("span");
+  if (typeof detalleOError === "string") cuerpo.append(el("b", texto), el("small", detalleOError)); else cuerpo.textContent = texto;
+  u.replaceChildren(icono(error ? "circle-alert" : "map-pin"), cuerpo);
 }
 
 mapa.on("click", e => elegir(e.latlng.lat, e.latlng.lng));
 
 async function buscar() {
-  const q = $("buscar").value.trim(); if (!q) return;
+  const q = $("buscar").value.trim(); if (!q || !cfg) return;
   const m = cfg.mendoza;
   const url = `${NOMINATIM}/search?format=jsonv2&countrycodes=ar&bounded=1&limit=6&accept-language=es` +
               `&viewbox=${m.lon_min},${m.lat_max},${m.lon_max},${m.lat_min}&q=${encodeURIComponent(q)}`;
-  $("resultados").replaceChildren(el("li", "Buscando…"));
+  const res = $("resultados");
+  res.replaceChildren(el("li", "Buscando…"));
   try {
     const lista = await (await fetch(url)).json();
-    $("resultados").replaceChildren(...(lista.length ? [] : [el("li", "Sin resultados dentro de Mendoza.")]));
+    res.replaceChildren(...(lista.length ? [] : [el("li", "Sin resultados dentro de Mendoza.")]));
     lista.forEach(x => {
-      const li = document.createElement("li"); li.textContent = x.display_name;
-      li.onclick = () => { $("resultados").replaceChildren(); mapa.setView([+x.lat, +x.lon], 13); elegir(+x.lat, +x.lon, x.display_name); };
-      $("resultados").appendChild(li);
+      const li = el("li", "", { tabIndex: 0, role: "option" });
+      li.append(icono("map-pin", "s"), el("span", x.display_name));
+      const ir = () => { res.replaceChildren(); $("buscar").blur(); mapa.setView([+x.lat, +x.lon], 13); elegir(+x.lat, +x.lon, corto(x.display_name)); };
+      li.onclick = ir; li.onkeydown = (e) => { if (e.key === "Enter") ir(); };
+      res.appendChild(li);
     });
-  } catch (e) { $("resultados").replaceChildren(el("li", "La búsqueda no respondió. Probá hacer clic en el mapa.")); }
+  } catch (e) { res.replaceChildren(el("li", "La búsqueda no respondió. Probá tocando el mapa.")); }
 }
-$("btnBuscar").onclick = buscar;
-$("buscar").addEventListener("keydown", e => { if (e.key === "Enter") buscar(); });
+// Nominatim no permite autocompletar: se busca al tocar Buscar en el teclado (Enter)
+$("buscar").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); buscar(); } if (e.key === "Escape") $("resultados").replaceChildren(); });
+$("buscar").addEventListener("input", () => { if (!$("buscar").value) $("resultados").replaceChildren(); });
 
 $("btnGps").onclick = () => {
   if (!navigator.geolocation) return mostrarUbic("Tu navegador no permite ubicar el dispositivo.", true);
+  abrirTarjeta(true);
   mostrarUbic("Buscando tu ubicación…");
   navigator.geolocation.getCurrentPosition(
     p => { mapa.setView([p.coords.latitude, p.coords.longitude], 13); elegir(p.coords.latitude, p.coords.longitude, "Tu ubicación actual"); },
-    () => mostrarUbic("No pude obtener tu ubicación. Buscala o hacé clic en el mapa.", true),
+    () => mostrarUbic("No pude obtener tu ubicación. Buscala o tocá el mapa.", true),
     { enableHighAccuracy: true, timeout: 10000 });
 };
 
-// --- Canales: Web Push del navegador y/o app ntfy ------------------------------
+// --- Canales: notificaciones del dispositivo (Web Push) y/o app ntfy -------------------
 const UA = navigator.userAgent;
 const esIOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const instalada = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -246,6 +285,8 @@ function base64AUint8(b64) {
   const s = atob((b64 + "=".repeat((4 - b64.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
   return Uint8Array.from(s, c => c.charCodeAt(0));
 }
+function mostrarOtras(abrir) { $("otrasOpciones").hidden = !abrir; $("btnOtras").setAttribute("aria-expanded", abrir); }
+$("btnOtras").onclick = () => mostrarOtras($("otrasOpciones").hidden);
 
 async function prepararCanales() {
   let disponible = false;
@@ -253,39 +294,35 @@ async function prepararCanales() {
   const push = $("canalPush"), ntfy = $("canalNtfy"), nota = $("notaPush"), guia = $("guiaIos");
   const usable = disponible && pushSoportado && (!esIOS || instalada);
   push.checked = usable; push.disabled = !usable; ntfy.checked = !usable;
-  if (pushSoportado && !esIOS) navigator.serviceWorker.register("/sw.js").catch(() => {});
-  if (esIOS && instalada && pushSoportado) navigator.serviceWorker.register("/sw.js").catch(() => {});
-  if (!disponible) { nota.textContent = "Todavía no disponible en el servidor. Usá la app ntfy."; return; }
+  if (!usable) mostrarOtras(true);
+  if (pushSoportado && (!esIOS || instalada)) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if (!disponible) { nota.textContent = "Todavía no disponible. Usá la app ntfy."; return; }
   if (esIOS && versionIOS && versionIOS < 16.04) {
-    nota.textContent = `Tu ${/iPad/.test(UA) ? "iPad" : "iPhone"} tiene iOS ${Math.floor(versionIOS)}: las notificaciones web necesitan iOS 16.4 o posterior. Usá la app ntfy o actualizá el sistema.`;
+    nota.textContent = `Tu ${/iPad/.test(UA) ? "iPad" : "iPhone"} tiene iOS ${Math.floor(versionIOS)}: hace falta iOS 16.4 o posterior. Usá la app ntfy o actualizá el sistema.`;
     return;
   }
   if (esIOS && !instalada) {
     nota.textContent = "En iPhone primero hay que agregar la página a la pantalla de inicio.";
     guia.hidden = false;
-    guia.replaceChildren(el("b", "Para recibir avisos en el iPhone sin instalar apps:"),
-      el("ol", "", {}));
-    const ol = guia.querySelector("ol");
-    ol.style.margin = "6px 0 0"; ol.style.paddingLeft = "20px";
+    const ol = el("ol");
     ["Tocá Compartir (el cuadrado con la flecha hacia arriba) en la barra de Safari.",
      "Elegí \"Agregar a inicio\" y confirmá.",
-     "Abrí \"Granizo MZA\" desde el ícono nuevo, elegí tu lugar y tocá Activar avisos.",
+     "Abrí \"Granizo MZA\" desde el ícono nuevo, elegí tu lugar y tocá Activar alertas.",
      "Aceptá el permiso de notificaciones cuando lo pida."].forEach(t => ol.appendChild(el("li", t)));
-    guia.appendChild(el("small", "Necesita iOS 16.4 o posterior. Si preferís no agregarla, usá la app ntfy."));
+    guia.replaceChildren(el("b", "Para recibir avisos en el iPhone sin instalar apps:"), ol,
+      el("small", "Si preferís no agregarla, usá la app ntfy."));
     return;
   }
-  if (!pushSoportado) { nota.textContent = "Este navegador no permite notificaciones web. Usá la app ntfy."; return; }
+  if (!pushSoportado) { nota.textContent = "Este navegador no permite notificaciones. Usá la app ntfy."; return; }
   if (Notification.permission === "denied") {
-    push.checked = false; ntfy.checked = true;
-    nota.textContent = "Bloqueaste las notificaciones de este sitio. Habilitalas en la configuración del navegador o usá ntfy.";
-  } else {
-    nota.textContent = "Sin instalar nada. Vas a tener que aceptar el permiso.";
+    push.checked = false; ntfy.checked = true; mostrarOtras(true);
+    nota.textContent = "Bloqueaste las notificaciones de este sitio. Habilitalas en el navegador o usá ntfy.";
   }
 }
 
 async function suscripcionPush() {
   const permiso = await Notification.requestPermission();
-  if (permiso !== "granted") throw new Error("No se dio permiso para notificaciones. Podés usar la app ntfy.");
+  if (permiso !== "granted") throw new Error("No se dio permiso para notificaciones. Podés usar la app ntfy (en Otras opciones).");
   const reg = await navigator.serviceWorker.register("/sw.js");
   await navigator.serviceWorker.ready;
   const existente = await reg.pushManager.getSubscription();
@@ -293,13 +330,119 @@ async function suscripcionPush() {
   return sub.toJSON();
 }
 
+// --- Tarjeta del lugar: nuevo, activo (acordeón) o editando -------------------------
+let modo = "nuevo", actual = null, abierta = true;
+
+function abrirTarjeta(abrir) {
+  abierta = abrir;
+  $("cuerpo").hidden = !abrir;
+  $("cabeza").setAttribute("aria-expanded", abrir);
+  $("flecha").replaceChildren(icono(abrir ? "chevron-up" : "chevron-down"));
+}
+$("cabeza").onclick = () => { if (modo === "activo") abrirTarjeta(!abierta); };
+
+function ponerModo(m) {
+  modo = m;
+  const activo = m === "activo", editando = m === "editando", nuevo = m === "nuevo";
+  $("intro").hidden = !nuevo;
+  $("formLugar").hidden = activo;
+  $("detalle").hidden = !activo;
+  $("bloqueCanales").hidden = !nuevo;
+  $("btnSuscribir").hidden = !nuevo;
+  $("btnTengoCodigo").hidden = !nuevo;
+  if (!nuevo) { $("bloqueCodigo").hidden = true; $("btnTengoCodigo").setAttribute("aria-expanded", false); }
+  $("notaEdicion").hidden = !editando;
+  $("accionesEdicion").hidden = !editando;
+  $("cabeza").disabled = !activo;
+  $("flecha").hidden = !activo;
+  $("msg").textContent = "";
+  if (nuevo) {
+    $("tarjeta").className = "tarjeta";
+    $("tNombre").textContent = "Tu lugar"; $("tDonde").textContent = "Elegilo en el mapa y activá las alertas";
+    $("tEstado").hidden = true; $("tResumen").hidden = true; $("fichaIcono").setAttribute("href", "#i-map-pin");
+    abrirTarjeta(true);
+  }
+}
+
+const NIVELES = [
+  ["n0", "cloud-sun", "Sin alertas vigentes"],
+  ["n1", "cloud-lightning", "Tormenta fuerte"],
+  ["n2", "cloud-hail", "Granizo probable"],
+];
+const sinPrefijo = (t) => (t || "").replace(/^(Departamento|Distrito)\s+/i, "");
+
+function evento(h) {
+  if (h.tipo === "alerta" && h.nivel === 2) return ["cloud-hail", "rojo", "Granizo probable"];
+  if (h.tipo === "alerta") return ["cloud-lightning", "ambar", "Tormenta fuerte"];
+  if (h.tipo === "anticipada") return ["timer", "azul", `Tormenta en camino${h.llegada_min ? ` (llegaría en ~${h.llegada_min} min)` : ""}`];
+  if (h.tipo === "fin") return ["cloud-sun", "verde", "Fin de alerta"];
+  if (h.tipo === "cambio") return ["map-pin", "azul", h.titulo || "Lugar cambiado"];
+  return ["info", "", h.tipo];
+}
+const detalleEvento = (h, sinRayos) => [h.granizo_max ? `granizo ${h.granizo_max} %` : "", h.dbz_max ? `${h.dbz_max} dBZ` : "",
+  h.rayos && !sinRayos ? `${h.rayos} rayos` : "", h.vel_kmh ? `${h.vel_kmh} km/h` : ""].filter(Boolean).join(" · ");
+const mayus = (t) => t.replace(/^./, (c) => c.toUpperCase());
+
+function pintarActivo(d) {
+  const nivel = Math.max(0, Math.min(2, d.nivel_activo || 0));
+  const [clase, ic, texto] = NIVELES[nivel];
+  $("tarjeta").className = "tarjeta" + (nivel ? " alerta-" + nivel : "");
+  $("fichaIcono").setAttribute("href", "#i-" + (nivel ? ic : "map-pin"));
+  $("tNombre").textContent = d.nombre;
+  $("tDonde").textContent = [sinPrefijo(d.distrito), sinPrefijo(d.departamento)].filter(Boolean).join(", ") || "Mendoza";
+  const est = $("tEstado"); est.hidden = false; est.className = "pastilla " + clase; est.replaceChildren(icono(ic, "s"), texto);
+  // Resumen: el último aviso, en una línea
+  const res = $("tResumen"), ultimo = d.historial[0];
+  if (ultimo) {
+    const [, , titulo] = evento(ultimo), det = detalleEvento(ultimo, true), meta = el("span", "", { className: "meta" });
+    meta.append(icono("clock", "s"), cuandoTexto(ultimo.momento));
+    if (ultimo.rayos) meta.append(" · ", icono("zap", "s"), `${ultimo.rayos} rayos`);
+    const cabeza = nivel && ultimo.llegada_min ? `Llegaría en ~${ultimo.llegada_min} min` : (nivel ? "" : "Último aviso: ") + titulo;
+    res.replaceChildren(el("b", cabeza), ...(det && nivel ? [el("span", mayus(det))] : []), meta);
+  } else res.replaceChildren(el("span", "Todavía no hubo avisos para este lugar."));
+  res.hidden = false;
+  // Historial completo
+  const lista = $("historial");
+  lista.replaceChildren(...(d.historial.length ? d.historial.map((h) => {
+    const [i, color, titulo] = evento(h), det = detalleEvento(h);
+    const li = el("li"); const txt = el("div", titulo);
+    txt.appendChild(el("small", cuandoTexto(h.momento) + (det ? " · " + det : "")));
+    li.append(icono(i, color), txt); return li;
+  }) : [el("li", "Todavía no hubo avisos.", { className: "vacio" })]));
+  const canales = [d.push ? "notificaciones en el dispositivo donde las activaste" : "", d.ntfy ? "app ntfy" : ""].filter(Boolean);
+  $("tCanal").textContent = canales.length ? canales.join(" y ").replace(/^./, c => c.toUpperCase()) + "." : "—";
+  $("codigoTexto").textContent = d.id;
+}
+
+async function cargarSuscripcion(id, silencioso) {
+  const r = await fetch("/api/suscripciones/" + encodeURIComponent(id), { cache: "no-store" }).catch(() => null);
+  if (!r) return false;
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 404) {              // la dieron de baja desde otro dispositivo
+    if ((miLugar() || {}).id === id) localStorage.removeItem(CLAVE_MI_LUGAR);
+    if (actual && actual.id === id) { actual = null; ponerModo("nuevo"); }
+    return false;
+  }
+  if (!r.ok) return false;
+  d.id = id;
+  actual = { id, nombre: d.nombre, lat: d.lat, lon: d.lon };
+  guardarMiLugar(actual);
+  if (modo !== "editando") {
+    const primera = modo !== "activo";
+    ponerModo("activo"); pintarActivo(d);
+    if (primera && !silencioso) abrirTarjeta(false);
+    if (cfg && primera) { ponerMarcador(d.lat, d.lon); mapa.setView([d.lat, d.lon], 10); }
+  }
+  return true;
+}
+
 $("btnSuscribir").onclick = async () => {
   const quierePush = $("canalPush").checked, quiereNtfy = $("canalNtfy").checked;
   const m = $("msg");
   if (!punto) {
-    m.className = "msg error"; m.textContent = "Primero elegí tu lugar: buscalo, usá tu ubicación o tocá el mapa.";
-    mostrarUbic("Falta elegir tu lugar: buscalo, usá tu ubicación o tocá el mapa.", true);
-    $("buscar").scrollIntoView({ behavior: "smooth", block: "center" }); $("buscar").focus({ preventScroll: true });
+    m.className = "msg error"; m.textContent = "Primero elegí tu lugar: buscalo arriba del mapa, usá tu ubicación o tocá el mapa.";
+    mostrarUbic("Falta elegir tu lugar.", true);
+    $("buscar").focus();
     return;
   }
   if (!quierePush && !quiereNtfy) { m.className = "msg error"; m.textContent = "Elegí al menos una forma de recibir los avisos."; return; }
@@ -310,68 +453,97 @@ $("btnSuscribir").onclick = async () => {
     const r = await fetch("/api/suscripciones", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || "No se pudo guardar.");
-    m.className = "msg ok"; m.textContent = "";
-    if (d.push) m.append(d.push_confirmado ? "Listo: te mandamos una notificación de prueba a este dispositivo. " :
-                         "Listo: los avisos van a llegar a este dispositivo. ");
+    guardarMiLugar({ id: d.id, nombre: cuerpo.nombre, lat: cuerpo.lat, lon: cuerpo.lon });
+    await cargarSuscripcion(d.id, true);
+    abrirTarjeta(!!d.ntfy_topic);     // con ntfy queda abierta para mostrar el tema
+    const aviso = $("msgBaja"); aviso.className = "msg ok"; aviso.textContent = "";
+    if (d.push) aviso.append(d.push_confirmado ? "Listo: te mandamos una notificación de prueba. " : "Listo: los avisos van a llegar a este dispositivo. ");
     if (d.ntfy_topic) {
-      m.append("En la app ntfy suscribite a este tema privado: ", el("code", d.ntfy_topic), " (o abrí ",
-        el("a", "ntfy.sh/" + d.ntfy_topic, { href: "https://ntfy.sh/" + encodeURIComponent(d.ntfy_topic), target: "_blank", rel: "noopener noreferrer" }),
-        ").");
-    }
-    m.append(el("br"), "Guardá tu código: ", el("code", d.id), ". Sirve para ver el historial y darte de baja." +
-      (d.ntfy_topic ? " No compartas el tema: quien lo tenga puede leer tus avisos." : ""));
-    if (d.ntfy_topic) {
-      const paso = el("div", "Paso siguiente: abrí ntfy, tocá + y pegá el tema. ", { className: "paso" });
-      const copiar = el("button", "Copiar tema", { className: "sec", type: "button" });
+      aviso.append("En la app ntfy tocá + y pegá este tema privado: ", el("code", d.ntfy_topic), ". No lo compartas: quien lo tenga puede leer tus avisos.");
+      const copiar = el("button", "", { className: "secundario", type: "button" }); copiar.style.marginTop = "8px";
+      copiar.append(icono("copy", "s"), "Copiar tema");
       copiar.onclick = async () => {
-        try { await navigator.clipboard.writeText(d.ntfy_topic); copiar.textContent = "Copiado ✓"; }
+        try { await navigator.clipboard.writeText(d.ntfy_topic); copiar.replaceChildren(icono("check", "s"), "Copiado"); }
         catch (e) { copiar.textContent = "Copialo a mano"; }
       };
-      paso.appendChild(copiar); m.appendChild(paso);
+      aviso.append(el("br"), copiar);
     }
-    $("codigoBaja").value = d.id;
-    guardarMiLugar({ id: d.id, nombre: cuerpo.nombre, lat: cuerpo.lat, lon: cuerpo.lon });
-  } catch (e) { m.className = "msg error"; m.textContent = e.message; $("btnSuscribir").disabled = false; }
-};
-prepararCanales();
-
-const TIPOS = {
-  alerta: (h) => h.nivel === 2 ? "🔴 Alerta crítica de granizo" : "🟠 Alerta preventiva de tormenta",
-  anticipada: (h) => `⏱️ Tormenta en camino (llegada estimada en ${h.llegada_min} min)`,
-  fin: () => "🟢 Fin de alerta",
+  } catch (e) { m.className = "msg error"; m.textContent = e.message; }
+  $("btnSuscribir").disabled = false;
 };
 
-$("btnHistorial").onclick = async () => {
-  const id = $("codigoBaja").value.trim(); if (!id) return;
-  const lista = $("historial"); lista.replaceChildren();
-  const r = await fetch("/api/suscripciones/" + encodeURIComponent(id), { cache: "no-store" });
-  const d = await r.json().catch(() => ({}));
-  $("msgBaja").className = "msg " + (r.ok ? "ok" : "error");
-  if (!r.ok) { $("msgBaja").textContent = r.status === 429 ? "Demasiados intentos. Probá en una hora." : "No encontré ese código."; return; }
-  $("msgBaja").textContent = `${d.nombre}: ` + (d.nivel_activo ? "alerta vigente." : "sin alerta vigente.") +
-    (d.historial.length ? "" : " Todavía no hubo avisos.");
-  for (const h of d.historial) {
-    const det = [h.dbz_max ? `${h.dbz_max} dBZ` : "", h.granizo_max ? `granizo ${h.granizo_max}%` : "",
-                 h.rayos ? `${h.rayos} rayos` : "", h.vel_kmh ? `${h.vel_kmh} km/h` : ""].filter(Boolean).join(" · ");
-    const cuando = new Date(h.momento).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Argentina/Mendoza" });
-    const li = el("li", (TIPOS[h.tipo] || (() => h.tipo))(h));
-    li.appendChild(el("small", cuando + (det ? " · " + det : "")));
-    lista.appendChild(li);
-  }
+// Editar: mismo código, mismas notificaciones; solo cambia el lugar o el nombre
+function entrarEdicion() {
+  if (!actual) return;
+  ponerModo("editando"); abrirTarjeta(true);
+  punto = { lat: actual.lat, lon: actual.lon };
+  $("nombre").value = actual.nombre;
+  mostrarUbic("Lugar actual", "Buscá otro, usá tu ubicación o tocá el mapa para cambiarlo.");
+}
+$("btnEditar").onclick = entrarEdicion;
+$("btnCancelar").onclick = () => {
+  ponerModo("activo"); abrirTarjeta(true);
+  if (actual) { ponerMarcador(actual.lat, actual.lon); cargarSuscripcion(actual.id, true); }
+};
+$("btnGuardar").onclick = async () => {
+  const m = $("msg");
+  if (!punto) { m.className = "msg error"; m.textContent = "Elegí un lugar válido en el mapa."; return; }
+  $("btnGuardar").disabled = true; m.className = "msg"; m.textContent = "Guardando…";
+  try {
+    const r = await fetch("/api/suscripciones/" + encodeURIComponent(actual.id), { method: "PATCH",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...punto, nombre: $("nombre").value.trim() || "Mi ubicación" }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(r.status === 429 ? "Demasiados cambios. Probá en una hora." : (d.error || "No se pudo guardar."));
+    actual = { id: actual.id, nombre: d.nombre, lat: d.lat, lon: d.lon }; guardarMiLugar(actual);
+    ponerModo("activo"); await cargarSuscripcion(actual.id, true); abrirTarjeta(true);
+    $("msgBaja").className = "msg ok"; $("msgBaja").textContent = "Listo, ahora vigilamos " + d.nombre + ".";
+  } catch (e) { m.className = "msg error"; m.textContent = e.message; }
+  $("btnGuardar").disabled = false;
 };
 
+// Eliminar: pide un segundo toque para confirmar (sin ventanas del navegador)
+let confirmarBaja = null;
 $("btnBaja").onclick = async () => {
-  const id = $("codigoBaja").value.trim(); if (!id) return;
+  const b = $("btnBaja");
+  if (!confirmarBaja) {
+    b.querySelector("span").textContent = "Tocá de nuevo para confirmar";
+    confirmarBaja = setTimeout(() => { confirmarBaja = null; b.querySelector("span").textContent = "Eliminar lugar y dejar de recibir alertas"; }, 5000);
+    return;
+  }
+  clearTimeout(confirmarBaja); confirmarBaja = null;
+  b.querySelector("span").textContent = "Eliminar lugar y dejar de recibir alertas";
+  const id = actual && actual.id; if (!id) return;
   const r = await fetch("/api/suscripciones/" + encodeURIComponent(id), { method: "DELETE" });
-  $("msgBaja").className = "msg " + (r.ok ? "ok" : "error");
-  $("historial").replaceChildren();
-  if (r.ok && (miLugar() || {}).id === id) localStorage.removeItem(CLAVE_MI_LUGAR);
-  $("msgBaja").textContent = r.ok ? "Listo, ya no vas a recibir avisos." : (r.status === 429 ? "Demasiados intentos. Probá en una hora." : "No encontré ese código.");
+  if (!r.ok && r.status !== 404) { $("msgBaja").className = "msg error"; $("msgBaja").textContent = r.status === 429 ? "Demasiados intentos. Probá en una hora." : "No se pudo eliminar."; return; }
+  localStorage.removeItem(CLAVE_MI_LUGAR); actual = null; punto = null;
+  if (marcador) { mapa.removeLayer(marcador); marcador = null; } zona.forEach(z => mapa.removeLayer(z)); zona = [];
+  ponerModo("nuevo"); mostrarUbic("Todavía no elegiste un lugar.");
+  $("nombre").value = "";
+  $("msg").className = "msg ok"; $("msg").textContent = "Listo, ya no vas a recibir alertas.";
 };
 
-cargarRadar().then(restaurarMiLugar);
+$("btnCopiar").onclick = async () => {
+  try { await navigator.clipboard.writeText(actual.id); $("btnCopiar").replaceChildren(icono("check", "s"), el("span", "Copiado")); }
+  catch (e) { $("btnCopiar").replaceChildren(el("span", "Copialo a mano")); }
+  setTimeout(() => $("btnCopiar").replaceChildren(icono("copy", "s"), el("span", "Copiar")), 2500);
+};
 
-// --- Lo que se recuerda en este dispositivo ------------------------------------
+// Desde otro dispositivo: con el código se ve el mismo lugar y su historial
+$("btnTengoCodigo").onclick = () => {
+  const abrir = $("bloqueCodigo").hidden; $("bloqueCodigo").hidden = !abrir;
+  $("btnTengoCodigo").setAttribute("aria-expanded", abrir); if (abrir) $("codigoBaja").focus();
+};
+async function verCodigo() {
+  const id = $("codigoBaja").value.trim(); if (!id) return;
+  const m = $("msgCodigo"); m.className = "msg"; m.textContent = "Buscando…";
+  const ok = await cargarSuscripcion(id, true);
+  if (ok) { m.textContent = ""; $("codigoBaja").value = ""; abrirTarjeta(true); }
+  else { m.className = "msg error"; m.textContent = "No encontré ese código."; }
+}
+$("btnVerCodigo").onclick = verCodigo;
+$("codigoBaja").addEventListener("keydown", e => { if (e.key === "Enter") verCodigo(); });
+
+// --- Lo que se recuerda en este dispositivo ------------------------------------------
 // Se guarda en el navegador (en iPhone, en la app agregada a inicio): el código no sale de acá.
 const CLAVE_MI_LUGAR = "granizo.mi_lugar";
 function miLugar() { try { return JSON.parse(localStorage.getItem(CLAVE_MI_LUGAR)); } catch (e) { return null; } }
@@ -394,43 +566,41 @@ async function recuperarPorPush() {
 
 async function restaurarMiLugar() {
   const x = miLugar() || await recuperarPorPush();
-  if (!x || !x.id) return;
-  $("codigoBaja").value = x.id;
-  if (cfg && typeof x.lat === "number") {
-    if (marcador) marcador.setLatLng([x.lat, x.lon]); else marcador = L.marker([x.lat, x.lon]).addTo(mapa);
-    dibujarZona(x.lat, x.lon);
-    mapa.setView([x.lat, x.lon], 10);
-    mostrarUbic(`Tu lugar con avisos activos: ${x.nombre || "Mi ubicación"}`,
-      "Lo recordamos en este dispositivo. Abajo, en Mis avisos, ves el historial.");
-  }
-  $("btnHistorial").click();
+  if (x && x.id) await cargarSuscripcion(x.id);
 }
 
-// --- Avisos guardados por el service worker al llegar cada notificación --------
+// --- Avisos guardados por el service worker al llegar cada notificación --------------
 async function avisosGuardados() {
   try {
     const r = await (await caches.open("granizo-avisos")).match("/_avisos.json");
     return r ? await r.json() : [];
   } catch (e) { return []; }
 }
-
-function cuandoTexto(iso) {
-  return new Date(iso).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Argentina/Mendoza" });
+// Los títulos del push traen un emoji al principio; en la página va el ícono de Lucide
+const sinEmoji = (t) => (t || "").replace(/[\p{Extended_Pictographic}\uFE0F]\s*/gu, "").replace(/^[^\p{L}\p{N}]+/u, "");
+function iconoAviso(t) {
+  const x = (t || "").toLowerCase();
+  if (x.includes("granizo") && !x.includes("fin")) return ["cloud-hail", "rojo"];
+  if (x.includes("camino")) return ["timer", "azul"];
+  if (x.includes("fin")) return ["cloud-sun", "verde"];
+  if (x.includes("tormenta")) return ["cloud-lightning", "ambar"];
+  return ["bell-ring", "azul"];
 }
 
 async function mostrarAvisos() {
   const lista = await avisosGuardados();
   if (!lista.length) return false;
   const [ultimo, ...previos] = lista;
-  const titulo = el("p", ultimo.titulo); titulo.style.fontWeight = "700"; titulo.style.margin = "4px 0 0";
+  const titulo = el("p", "", { className: "aviso-titulo" });
+  titulo.append(icono(...iconoAviso(ultimo.titulo)), sinEmoji(ultimo.titulo));
   $("avisoActual").replaceChildren(titulo,
     el("p", cuandoTexto(ultimo.momento) + " hora Argentina", { className: "aviso-hora" }),
-    el("p", ultimo.detalle, { className: "aviso-detalle" }));
+    el("p", (ultimo.detalle || "").replace(/[\p{Extended_Pictographic}\uFE0F]\s*/gu, ""), { className: "aviso-detalle" }));
   $("avisosPreviosTitulo").hidden = !previos.length;
   $("avisosPrevios").replaceChildren(...previos.map((a) => {
-    const li = el("li", a.titulo);
-    li.appendChild(el("small", cuandoTexto(a.momento) + " · " + (a.detalle || "").split("\n")[0].replace(/^•\s*/, "")));
-    return li;
+    const li = el("li"), txt = el("div", sinEmoji(a.titulo));
+    txt.appendChild(el("small", cuandoTexto(a.momento) + " · " + sinEmoji((a.detalle || "").split("\n")[0].replace(/^•\s*/, ""))));
+    li.append(icono(...iconoAviso(a.titulo)), txt); return li;
   }));
   if (!$("avisos").open) $("avisos").showModal();
   $("btnAvisos").hidden = false;
@@ -448,12 +618,11 @@ if (new URLSearchParams(location.search).has("aviso")) {
 }
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("message", (e) => {
-    if (e.data && e.data.tipo === "aviso") mostrarAvisos();
+    if (e.data && e.data.tipo === "aviso") { mostrarAvisos(); if (actual) cargarSuscripcion(actual.id, true); }
   });
 }
 
-
-// --- Ayuda no invasiva: globos (i) y ventana "¿Cómo funciona?"
+// --- Ayuda no invasiva: globos (i) y ventana "Cómo funciona" ---------------------------
 const globo = $("globo");
 let globoDe = null;
 function mostrarGlobo(btn) {
@@ -475,7 +644,10 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") ocultarGlobo
 window.addEventListener("scroll", ocultarGlobo, true);
 
 const ayuda = $("ayuda");
-function abrirAyuda() { ayuda.showModal(); }
-$("btnAyuda").onclick = abrirAyuda;
+$("btnAyuda").onclick = () => ayuda.showModal();
 $("cerrarAyuda").onclick = () => ayuda.close();
 ayuda.addEventListener("click", e => { if (e.target === ayuda) ayuda.close(); });   // tocar afuera cierra
+
+prepararCanales();
+ponerModo("nuevo");
+cargarRadar().then(restaurarMiLugar);

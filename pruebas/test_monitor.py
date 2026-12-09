@@ -730,3 +730,35 @@ def test_recuperar_suscripcion_por_push(cliente, monkeypatch):
     assert r.status_code == 200 and r.get_json()["id"] == sid and r.get_json()["nombre"] == "Casa"
     assert cliente.post("/api/suscripciones/recuperar", json={"endpoint": "https://fcm.googleapis.com/otro"}).status_code == 404
     assert cliente.post("/api/suscripciones/recuperar", json={"endpoint": "javascript:x"}).status_code == 400
+
+
+def test_editar_lugar_conserva_suscripcion_e_historial(cliente, monkeypatch):
+    import app as aplicacion
+    enviados = []
+    monkeypatch.setattr(mg, "enviar_ntfy", lambda topic, titulo, *a, **k: enviados.append((topic, titulo)) or True)
+    r = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "nombre": "Casa"})
+    sid, topic = r.get_json()["id"], r.get_json()["ntfy_topic"]
+    db = aplicacion._db()
+    antes = mg.Vigia("Casa", LAT, LON).clave
+    db.hset(alm.CLAVE_HISTORIAL, antes, json.dumps([{"momento": "2026-12-08T23:20:00+00:00", "tipo": "alerta", "nivel": 2}]))
+    nuevo_lat, nuevo_lon = LAT - 0.05, LON + 0.04
+    r = cliente.patch(f"/api/suscripciones/{sid}", json={"lat": nuevo_lat, "lon": nuevo_lon, "nombre": "Finca"})
+    assert r.status_code == 200 and r.get_json()["id"] == sid and r.get_json()["nombre"] == "Finca"
+    s = json.loads(db.hget(alm.CLAVE_SUSCRIPCIONES, sid))
+    assert s["ntfy_topic"] == topic and s["lat"] == round(nuevo_lat, 5)       # mismo tema, lugar nuevo
+    despues = mg.Vigia("Finca", nuevo_lat, nuevo_lon).clave
+    hist = json.loads(db.hget(alm.CLAVE_HISTORIAL, despues))
+    assert hist[0]["tipo"] == "alerta" and hist[-1]["tipo"] == "cambio"          # historial conservado
+    assert db.hget(alm.CLAVE_HISTORIAL, antes) is None
+    assert enviados[-1] == (topic, "📍 Lugar actualizado")
+    r = cliente.get(f"/api/suscripciones/{sid}").get_json()
+    assert r["nombre"] == "Finca" and len(r["historial"]) == 2
+
+
+def test_editar_solo_nombre_y_errores(cliente):
+    sid = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "nombre": "Casa"}).get_json()["id"]
+    r = cliente.patch(f"/api/suscripciones/{sid}", json={"nombre": "Casa <b>nueva</b>"})
+    assert r.status_code == 200 and r.get_json()["nombre"] == "Casa bnueva/b" and r.get_json()["lat"] == round(LAT, 5)
+    assert cliente.patch(f"/api/suscripciones/{sid}", json={"lat": -31.54, "lon": -68.53}).status_code == 400   # San Juan
+    assert cliente.patch(f"/api/suscripciones/{sid}", json={"lat": "x"}).status_code == 400
+    assert cliente.patch("/api/suscripciones/noexiste123", json={"nombre": "x"}).status_code == 404

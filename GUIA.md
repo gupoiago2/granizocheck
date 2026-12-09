@@ -141,3 +141,15 @@ VIGIA_LAT=-32.9863 VIGIA_LON=-68.8822 NTFY_TOPIC=mi-tema python monitor_granizo.
 - **Sur de Mendoza** (al sur de 36,2°S) sigue sin cobertura: el radar de la DACC no llega. La opción es el mosaico del SMN, que llega con ~30 min de atraso y falta georreferenciar.
 - Nominatim pide un uso moderado (1 búsqueda por segundo). Para una app con mucho tráfico conviene un geocodificador propio o pago. Georef (datos.gob.ar) estaba caído cuando se probó.
 - La imagen que llega con la alerta muestra el radar y la zona, sin el mapa de fondo.
+
+## Editar el lugar (PATCH /api/suscripciones/<código>)
+
+Cambia el lugar o el nombre sin tocar el resto: mismo código, mismas notificaciones y mismo tema de ntfy.
+El historial está atado al lugar (clave = nombre + coordenadas), así que se copia a la clave nueva con una
+línea "Lugar cambiado"; el estado de alerta arranca de cero en el lugar nuevo. Mismos controles que el alta
+(Mendoza, sin la franja sur, límite por IP).
+
+## Íconos
+
+Solo Lucide, con su nombre vigente. El sprite de `public/index.html` se genera con
+`herramientas/iconos_lucide.py` a partir de `lucide-static` (ver el encabezado del script).

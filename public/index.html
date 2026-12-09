@@ -4,212 +4,374 @@
 <meta charset="utf-8">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#1f5fd1">
+<meta name="theme-color" content="#1b55c4">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Granizo MZA">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/icono-192.png" sizes="192x192">
-<title>Alerta de granizo · Mendoza</title>
+<title>GranizoCheck · Alerta de granizo en Mendoza</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
       integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <style>
-  /* Estilo: fondos planos, un solo estilo de botón y de tarjeta, objetivos táctiles de 44 px,
-     una escala de títulos y sin violeta propio (el violeta queda solo para la escala del radar). */
+  /* Un solo sistema: fondos planos, un estilo de botón y de tarjeta, objetivos táctiles de 44 px o más,
+     texto de 16 px en campos (iOS no hace zoom) e íconos de Lucide con el mismo trazo. */
   :root {
-    --tinta:#17202a; --suave:#5a6472; --linea:#dde1e6; --fondo:#f3f4f1; --panel:#ffffff; --hueco:#eef0ee;
-    --acento:#1b55c4; --acento-osc:#13409a; --error:#b42318; --ok:#16723b; --aviso:#c2410c;
-    --r:10px; --alto:44px;
+    --tinta:#17202a; --suave:#4f5966; --linea:#dde1e6; --fondo:#f3f4f1; --panel:#ffffff; --hueco:#eef0ee;
+    --acento:#1b55c4; --acento-osc:#13409a; --acento-claro:#eef3fd; --error:#b42318; --error-claro:#fdf0ee;
+    --ok:#16723b; --ok-claro:#edf7f0; --ambar:#9a4f00; --ambar-claro:#fff4e0; --r:12px; --alto:48px;
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   }
   * { box-sizing:border-box; }
-  body { margin:0; font-size:15px; line-height:1.5; color:var(--tinta); background:var(--fondo);
+  [hidden] { display:none !important; }
+  body { margin:0; font-size:16px; line-height:1.5; color:var(--tinta); background:var(--fondo);
          -webkit-font-smoothing:antialiased; font-variant-numeric:tabular-nums; }
-  .app { display:grid; grid-template-columns:minmax(320px,400px) 1fr; grid-template-rows:1fr auto;
-         grid-template-areas:"panel mapa" "pie mapa"; height:100vh; height:100dvh; }
-  aside { grid-area:panel; min-height:0; padding:24px; overflow:auto; background:var(--panel); border-right:1px solid var(--linea); }
-  #mapa { grid-area:mapa; height:100%; background:var(--hueco); }
-  .pie { grid-area:pie; margin:0; padding:12px 24px 14px; font-size:12px; line-height:1.45; color:var(--suave);
-         background:var(--panel); border-right:1px solid var(--linea); border-top:1px solid var(--linea); }
+  .ic { width:20px; height:20px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .ic.s { width:16px; height:16px; }
+  button { font:inherit; color:inherit; cursor:pointer; }
+  button:focus-visible, input:focus-visible, a:focus-visible { outline:3px solid rgba(27,85,196,.4); outline-offset:2px; }
+  .solo-lector { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
 
-  h1 { font-size:22px; line-height:1.2; letter-spacing:-.01em; margin:0; }
-  h2 { font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--suave);
-       margin:0 0 10px; display:flex; align-items:center; }
-  section { padding:18px 0; border-top:1px solid var(--linea); }
-  section:first-of-type { border-top:0; padding-top:4px; }
-  p.sub { color:var(--suave); margin:4px 0 18px; }
-  .dato { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--tinta); }
-  .dato::before { content:""; width:8px; height:8px; border-radius:50%; background:var(--ok); }
+  /* Estructura: en el celular el mapa va arriba; en escritorio, panel a la izquierda */
+  .app { display:flex; flex-direction:column; min-height:100dvh; }
+  header { display:flex; align-items:center; gap:10px; padding:10px 12px 10px 16px; background:var(--panel); border-bottom:1px solid var(--linea); }
+  header img { width:36px; height:36px; flex:none; }
+  h1 { margin:0; font-size:20px; font-weight:700; letter-spacing:-.01em; line-height:1.15; }
+  h1 span { color:var(--acento); }
+  .lema { margin:0; font-size:13px; color:var(--suave); }
+  .icono-btn { margin-left:auto; width:44px; height:44px; display:grid; place-items:center; border:0; border-radius:50%;
+               background:transparent; color:var(--suave); }
+  .icono-btn:hover { background:var(--hueco); color:var(--tinta); }
 
-  label { display:flex; align-items:center; font-weight:600; font-size:14px; margin:14px 0 6px; }
-  input { width:100%; min-height:var(--alto); padding:10px 12px; border:1px solid var(--linea); border-radius:var(--r);
-          font:inherit; color:inherit; background:#fff; transition:border-color .15s; }
-  input:focus { outline:none; border-color:var(--acento); box-shadow:0 0 0 3px rgba(27,85,196,.15); }
-  .fila { display:flex; gap:8px; }
-  .fila input { flex:1; }
+  .zona-mapa { position:relative; height:46dvh; min-height:320px; }
+  #mapa { position:absolute; inset:0; background:var(--hueco); }
+  .buscador { position:absolute; z-index:1000; top:12px; left:12px; right:12px; }
+  .buscador .fila { display:flex; gap:8px; }
+  .campo { flex:1; display:flex; align-items:center; gap:8px; height:var(--alto); padding:0 6px 0 14px; background:#fff;
+           border:1px solid var(--linea); border-radius:var(--r); box-shadow:0 2px 10px rgba(23,32,42,.10); color:var(--suave); }
+  .campo:focus-within { border-color:var(--acento); }
+  .campo input { flex:1; min-width:0; height:100%; border:0; outline:0; font:inherit; font-size:16px; color:var(--tinta); background:none; }
+  .campo input::placeholder { color:#6b7480; }
+  .flotante { width:var(--alto); height:var(--alto); flex:none; display:grid; place-items:center; border:1px solid var(--linea);
+              border-radius:var(--r); background:#fff; color:var(--acento); box-shadow:0 2px 10px rgba(23,32,42,.10); }
+  .flotante:hover { background:var(--acento-claro); }
+  #resultados { list-style:none; margin:6px 0 0; padding:4px; background:#fff; border:1px solid var(--linea); border-radius:var(--r);
+                box-shadow:0 6px 18px rgba(23,32,42,.14); max-height:40vh; overflow:auto; }
+  #resultados:empty { display:none; }
+  #resultados li { display:flex; gap:8px; padding:10px; border-radius:8px; cursor:pointer; font-size:15px; }
+  #resultados li .ic { color:var(--suave); margin-top:2px; }
+  #resultados li:hover, #resultados li:focus { background:var(--hueco); outline:none; }
 
-  button { min-height:var(--alto); padding:10px 16px; border:0; border-radius:var(--r); font:inherit; font-weight:600;
-           cursor:pointer; background:var(--acento); color:#fff; transition:transform .12s, background-color .15s; }
-  button:hover:not(:disabled) { background:var(--acento-osc); transform:translateY(-1px); }
-  button:active:not(:disabled) { transform:translateY(0) scale(.98); }
-  button:focus-visible { outline:3px solid rgba(27,85,196,.35); outline-offset:2px; }
-  button.sec { background:var(--hueco); color:var(--tinta); }
-  button.sec:hover:not(:disabled) { background:#e2e5e2; }
-  button:disabled { opacity:.45; cursor:default; }
-  button.primario { width:100%; margin-top:14px; }
-  button.link { min-height:auto; background:none; color:var(--acento); padding:6px 0; white-space:nowrap; flex:none; }
-  button.link:hover { background:none; text-decoration:underline; transform:none; }
+  .capa-btn { position:absolute; z-index:1000; left:12px; bottom:var(--sobre-escala, 124px); display:flex; align-items:center; gap:8px;
+              height:44px; padding:0 14px; border:1px solid var(--linea); border-radius:999px; background:#fff; font-size:15px; font-weight:600;
+              box-shadow:0 2px 10px rgba(23,32,42,.10); }
+  .menu-capas { position:absolute; z-index:1001; left:12px; bottom:calc(var(--sobre-escala, 112px) + 52px); width:min(320px, calc(100% - 24px));
+                padding:6px; background:#fff; border:1px solid var(--linea); border-radius:14px; box-shadow:0 10px 28px rgba(23,32,42,.18); }
+  .menu-capas button { width:100%; display:flex; align-items:flex-start; gap:10px; padding:10px; border:0; border-radius:10px; background:none; text-align:left; }
+  .menu-capas button:hover { background:var(--hueco); }
+  .menu-capas button b { display:block; font-size:15px; }
+  .menu-capas button small { display:block; font-size:13px; color:var(--suave); line-height:1.35; }
+  .menu-capas .marca-sel { width:20px; color:var(--acento); visibility:hidden; margin-top:1px; }
+  .menu-capas [aria-checked="true"] .marca-sel { visibility:visible; }
+  .escala { position:absolute; z-index:1000; left:12px; right:12px; bottom:24px; padding:7px 9px 8px; background:rgba(255,255,255,.96);
+            border-radius:12px; box-shadow:0 2px 10px rgba(23,32,42,.10); }
+  .grupos { display:grid; gap:4px; font-size:12px; font-weight:700; margin-bottom:3px; }
+  .grupos span { border-bottom:2px solid currentColor; padding-bottom:1px; white-space:nowrap; }
+  .g1 { color:#2f6b2f; } .g2 { color:var(--ambar); } .g3 { color:var(--error); }
+  .numeros { display:grid; gap:3px; font-size:12px; font-weight:700; text-align:center; }
+  .numeros span { border-radius:5px; padding:1px 0; color:#111; }
+  .numeros span.claro { color:#fff; }
+  #horaRadar { font-size:12px; color:var(--suave); margin:4px 0 0; line-height:1.35; }
+  #estadoCapa { font-size:12px; margin:3px 0 0; line-height:1.35; color:var(--tinta); }
+  #estadoCapa.historico { color:var(--ambar); }
+  .leaflet-top.leaflet-right { top:68px; }
+  .sello { display:flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; background:#6b4a00; color:#fff;
+           font:600 13px/1.2 system-ui, sans-serif; box-shadow:0 1px 4px rgba(0,0,0,.25); pointer-events:none; }
+  .pin-lugar { background:none; border:0; color:var(--acento); }
+  .pin-lugar .ic { width:36px; height:36px; fill:#fff; stroke-width:2; filter:drop-shadow(0 2px 3px rgba(23,32,42,.3)); }
+  .sin-cobertura { background:none; border:0; color:#374151; font:600 12px/1.2 system-ui, sans-serif; white-space:nowrap;
+                   text-align:center; text-shadow:0 0 3px #fff, 0 0 3px #fff; }
 
-  .segmento { display:inline-flex; padding:3px; gap:3px; border-radius:var(--r); background:var(--hueco); }
-  .segmento button { min-height:36px; padding:6px 12px; background:transparent; color:var(--suave); font-size:14px; }
-  .segmento button[aria-pressed="true"] { background:#fff; color:var(--tinta); box-shadow:0 1px 2px rgba(0,0,0,.08); }
-  .segmento button:hover:not(:disabled) { background:#fff; transform:none; }
+  .lateral { display:flex; flex-direction:column; }
+  .panel { padding:16px; display:flex; flex-direction:column; gap:12px; }
+  .intro { font-size:15px; color:var(--suave); margin:0; }
 
-  #resultados { list-style:none; padding:0; margin:6px 0 0; }
-  #resultados li { padding:10px; border-radius:8px; cursor:pointer; color:var(--suave); font-size:14px; }
-  #resultados li:hover { background:var(--hueco); color:var(--tinta); }
-  .ubic { margin-top:12px; padding:12px; border-radius:var(--r); background:var(--hueco); color:var(--suave); font-size:14px; }
-  .msg { margin-top:12px; font-size:14px; }
+  /* Tarjeta del lugar (acordeón): el mismo componente servirá para una lista de varios lugares */
+  .tarjeta { background:var(--panel); border:1px solid var(--linea); border-radius:16px; overflow:hidden; }
+  .tarjeta.alerta-2 { border:2px solid #e8968a; }
+  .tarjeta.alerta-1 { border:2px solid #f0c27a; }
+  .cabeza { width:100%; display:flex; align-items:center; gap:12px; padding:14px 14px 14px 16px; border:0; background:none; text-align:left; }
+  .cabeza:disabled { cursor:default; }
+  .ficha { width:42px; height:42px; display:grid; place-items:center; border-radius:12px; background:var(--acento-claro); color:var(--acento); flex:none; }
+  .alerta-2 .ficha { background:var(--error-claro); color:var(--error); }
+  .alerta-1 .ficha { background:var(--ambar-claro); color:var(--ambar); }
+  .cabeza .txt { flex:1; min-width:0; }
+  .cabeza .nombre { display:block; font-weight:700; font-size:17px; line-height:1.25; overflow-wrap:anywhere; }
+  .cabeza .donde { display:block; font-size:14px; color:var(--suave); }
+  .cabeza .flecha { color:var(--suave); }
+  .pastilla { display:inline-flex; align-items:center; gap:6px; margin-top:6px; padding:4px 10px; border-radius:999px; font-size:14px; font-weight:600; }
+  .pastilla.n0 { background:var(--ok-claro); color:var(--ok); }
+  .pastilla.n1 { background:var(--ambar-claro); color:var(--ambar); }
+  .pastilla.n2 { background:var(--error-claro); color:var(--error); }
+  .resumen { margin:0 16px 14px; padding:10px 12px; border-radius:10px; background:var(--hueco); font-size:15px; }
+  .resumen b { display:block; }
+  .resumen .meta { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:13px; color:var(--suave); margin-top:2px; }
+  .cuerpo { padding:4px 16px 16px; border-top:1px solid var(--linea); }
+  .cuerpo.sin-borde { border-top:0; padding-top:0; }
+
+  label, .etiqueta { display:flex; align-items:center; gap:6px; font-weight:600; font-size:15px; margin:14px 0 6px; }
+  .entrada { width:100%; height:var(--alto); padding:0 14px; border:1px solid var(--linea); border-radius:var(--r); font:inherit; font-size:16px;
+             color:var(--tinta); background:#fff; }
+  .entrada:focus { outline:none; border-color:var(--acento); box-shadow:0 0 0 3px rgba(27,85,196,.15); }
+  .entrada::placeholder { color:#6b7480; }
+  .elegido { display:flex; align-items:center; gap:10px; padding:12px 14px; border-radius:var(--r); background:var(--hueco); font-size:15px; color:var(--suave); }
+  .elegido.listo { background:var(--acento-claro); color:var(--tinta); }
+  .elegido.error { background:var(--error-claro); color:var(--error); }
+  .elegido > .ic { color:var(--acento); }
+  .elegido.error > .ic { color:var(--error); }
+  .elegido b { display:block; color:var(--tinta); overflow-wrap:anywhere; }
+  .elegido small { display:block; color:var(--suave); font-size:13px; }
+  .nota { font-size:13px; color:var(--suave); margin:6px 2px 0; }
+  .nota:empty { display:none; }
+
+  .opcion { display:flex; align-items:center; gap:12px; min-height:56px; padding:10px 14px; border:1px solid var(--linea); border-radius:var(--r);
+            margin-top:8px; font-weight:400; cursor:pointer; }
+  .opcion:has(input:checked) { border-color:var(--acento); background:var(--acento-claro); box-shadow:inset 0 0 0 1px var(--acento); }
+  .opcion:has(input:disabled) { opacity:.6; cursor:default; }
+  .opcion > .ic { color:var(--acento); }
+  .opcion .t { flex:1; }
+  .opcion .t b { display:block; font-size:15px; }
+  .opcion .t small { display:block; color:var(--suave); font-size:13px; line-height:1.4; }
+  .opcion input { width:22px; height:22px; margin:0; accent-color:var(--acento); flex:none; }
+  .mas { display:inline-flex; align-items:center; gap:6px; margin-top:8px; padding:8px 0; border:0; background:none; color:var(--acento); font-weight:600; font-size:15px; }
+  .mas[aria-expanded="true"] .ic { transform:rotate(180deg); }
+  .paso { margin-top:10px; padding:12px; border-radius:var(--r); background:var(--ok-claro); font-size:14px; }
+  .paso ol { margin:6px 0 0; padding-left:20px; }
+
+  .primario { width:100%; min-height:52px; margin-top:16px; display:flex; align-items:center; justify-content:center; gap:8px;
+              border:0; border-radius:var(--r); background:var(--acento); color:#fff; font-weight:700; font-size:16px; }
+  .primario:hover:not(:disabled) { background:var(--acento-osc); }
+  .primario:disabled { opacity:.5; cursor:default; }
+  .secundario { min-height:var(--alto); display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:0 16px;
+                border:1px solid var(--linea); border-radius:var(--r); background:#fff; font-weight:600; font-size:15px; }
+  .secundario:hover { background:var(--hueco); }
+  .secundario.azul { background:var(--acento); border-color:var(--acento); color:#fff; }
+  .secundario.azul:hover { background:var(--acento-osc); }
+  .acciones { display:flex; gap:8px; margin-top:14px; }
+  .acciones > * { flex:1; }
+  .peligro { display:inline-flex; align-items:center; gap:6px; margin-top:14px; padding:8px 0; border:0; background:none; color:var(--error); font-weight:600; font-size:15px; }
+  .enlace { display:inline-flex; align-items:center; gap:6px; padding:8px 0; border:0; background:none; color:var(--acento); font-weight:600; font-size:15px; }
+
+  .msg { margin-top:12px; font-size:15px; }
   .msg:empty { display:none; }
   .msg.error { color:var(--error); } .msg.ok { color:var(--ok); }
-  code { background:var(--hueco); padding:1px 6px; border-radius:5px; word-break:break-all; font-size:13px; }
-  .leyenda { font-size:13px; color:var(--suave); }
-  .capas { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-  button.ancho { width:100%; }
-  .segmento { display:flex; flex:1 1 280px; }
-  .segmento button { flex:1 1 auto; white-space:nowrap; padding:6px 8px; font-size:13px; }
-  .escala { display:flex; margin-top:10px; border-radius:6px; overflow:hidden; font-size:11px; font-weight:600; }
-  .escala span { flex:1; padding:3px 0; text-align:center; color:#fff; text-shadow:0 0 2px rgba(0,0,0,.6); }
-  .estado { margin:8px 0 0; padding:8px 10px; border-radius:8px; background:var(--hueco); color:var(--tinta); }
-  .segmento button.historico { border-left:1px solid var(--linea); border-radius:0 var(--r) var(--r) 0; }
-  .estado.historico { background:#fff6e0; color:#6b4a00; }
-  .sello { padding:6px 12px; border-radius:999px; background:#6b4a00; color:#fff; font:600 13px/1.2 system-ui, sans-serif;
-    box-shadow:0 1px 4px rgba(0,0,0,.25); pointer-events:none; }
-  h1.marca { display:flex; align-items:center; gap:10px; font-size:24px; letter-spacing:-.02em; }
-  h1.marca img { flex:none; }
-  h1.marca .acento { color:var(--acento); }
-  p.lema { margin:10px 0 0; font-size:15px; font-weight:600; color:var(--tinta); }
-  .sin-cobertura { background:none; border:0; color:#374151; font:600 12px/1.2 system-ui, sans-serif; white-space:nowrap;
-    text-align:center; text-shadow:0 0 3px #fff, 0 0 3px #fff; }
-  .aviso-detalle { white-space:pre-line; font-size:15px; line-height:1.5; margin:8px 0 0; }
-  .aviso-hora { color:var(--suave); font-size:13px; margin:4px 0 0; }
-  .titulo { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .msg code, .codigo code { background:var(--hueco); padding:1px 6px; border-radius:5px; word-break:break-all; font-size:14px; }
 
-  button.info { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; min-height:18px;
-                padding:0; margin-left:6px; border:1.5px solid #a3abb6; border-radius:50%; background:#fff; color:var(--suave);
-                font:italic 700 11px/1 Georgia,"Times New Roman",serif; text-transform:none; letter-spacing:0; cursor:help; }
-  button.info:hover:not(:disabled), button.info:focus-visible { border-color:var(--acento); color:var(--acento); background:#fff;
-                transform:none; outline:none; }
-  #globo { position:fixed; z-index:2000; max-width:280px; background:var(--tinta); color:#fff; font-size:13px; line-height:1.45;
+  .bloque { margin-top:16px; }
+  .bloque h3 { display:flex; align-items:center; gap:6px; margin:0 0 6px; font-size:13px; letter-spacing:.05em; text-transform:uppercase; color:var(--suave); }
+  .historial { list-style:none; margin:0; padding:0; }
+  .historial li { display:flex; gap:10px; padding:9px 0; border-bottom:1px solid var(--linea); font-size:15px; }
+  .historial li:last-child { border-bottom:0; }
+  .historial li > .ic { margin-top:2px; }
+  .historial small { display:block; color:var(--suave); font-size:13px; }
+  .historial .vacio { color:var(--suave); }
+  .rojo { color:var(--error); } .ambar { color:var(--ambar); } .verde { color:var(--ok); } .azul { color:var(--acento); }
+  .codigo { display:flex; align-items:center; gap:8px; padding:8px 8px 8px 12px; border-radius:10px; background:var(--hueco); font-size:14px; }
+  .codigo code { background:none; padding:0; }
+  .codigo button { margin-left:auto; display:inline-flex; align-items:center; gap:6px; min-height:40px; border:0; background:none;
+                   color:var(--acento); font-weight:600; font-size:14px; padding:0 8px; }
+  .aviso-cambio { display:flex; gap:8px; padding:10px 12px; border-radius:10px; background:var(--ambar-claro); font-size:14px; margin-top:12px; }
+  .aviso-cambio .ic { color:var(--ambar); margin-top:1px; }
+
+  button.info { display:inline-grid; place-items:center; width:28px; height:28px; padding:0; border:0; border-radius:50%;
+                background:none; color:var(--suave); cursor:help; }
+  button.info:hover, button.info:focus-visible { color:var(--acento); background:var(--acento-claro); }
+  #globo { position:fixed; z-index:3000; max-width:280px; background:var(--tinta); color:#fff; font-size:14px; line-height:1.45;
            padding:9px 11px; border-radius:8px; box-shadow:0 6px 18px rgba(0,0,0,.18); }
 
-  dialog { max-width:560px; width:calc(100% - 32px); border:0; border-radius:14px; padding:0; color:var(--tinta); }
+  .pie { margin:0; padding:4px 16px 24px; font-size:13px; line-height:1.45; color:var(--suave); }
+
+  dialog { max-width:560px; width:calc(100% - 32px); border:0; border-radius:16px; padding:0; color:var(--tinta); }
   dialog::backdrop { background:rgba(23,32,42,.45); }
-  dialog .cuerpo { padding:22px 24px; max-height:82vh; overflow:auto; }
+  dialog .cuerpo-d { padding:20px 22px; max-height:82vh; overflow:auto; }
+  dialog h2 { font-size:20px; letter-spacing:-.01em; margin:0 0 8px; }
   dialog h2:focus { outline:none; }
-  dialog h2 { font-size:20px; text-transform:none; letter-spacing:-.01em; color:var(--tinta); margin:0 0 8px; }
-  dialog h3 { font-size:15px; margin:20px 0 6px; }
-  dialog p, dialog li { font-size:14px; }
-  dialog .cerrar { position:sticky; top:0; float:right; width:32px; height:32px; min-height:0; padding:0; margin:-6px -8px 0 8px;
-                  border-radius:50%; background:transparent; color:var(--suave); font-size:20px; font-weight:400; line-height:1; }
-  dialog .cerrar:hover:not(:disabled) { background:var(--hueco); color:var(--tinta); transform:none; }
-  .escala { display:flex; flex-wrap:wrap; gap:4px; font-size:12px; }
-  .escala span { padding:3px 7px; border-radius:5px; color:#111; }
+  dialog h3 { font-size:16px; margin:20px 0 6px; }
+  dialog p, dialog li { font-size:15px; }
+  dialog .cerrar { position:sticky; top:0; float:right; width:40px; height:40px; display:grid; place-items:center; margin:-8px -10px 0 8px;
+                   border:0; border-radius:50%; background:transparent; color:var(--suave); }
+  dialog .cerrar:hover { background:var(--hueco); color:var(--tinta); }
+  .lista-avisos { list-style:none; padding:0; }
+  .lista-avisos li { display:flex; gap:10px; align-items:flex-start; margin:8px 0; }
+  .lista-avisos li .ic { margin-top:3px; }
+  .aviso-titulo { display:flex; align-items:center; gap:8px; font-weight:700; margin:4px 0 0; }
+  .aviso-detalle { white-space:pre-line; font-size:15px; line-height:1.5; margin:8px 0 0; }
+  .aviso-hora { color:var(--suave); font-size:13px; margin:4px 0 0; }
 
-  label.opcion { font-weight:400; gap:10px; margin:4px 0 0; min-height:var(--alto); padding:0 12px; border:1px solid var(--linea);
-                 border-radius:var(--r); cursor:pointer; }
-  label.opcion:has(input:checked) { border-color:var(--acento); background:#f3f7ff; }
-  label.opcion:has(input:disabled) { opacity:.6; cursor:default; }
-  label.opcion input { width:18px; height:18px; min-height:0; margin:0; accent-color:var(--acento); }
-  .nota { font-size:13px; color:var(--suave); margin:4px 2px 8px; }
-  .nota:empty { display:none; }
-  .paso { margin-top:10px; padding:12px; border-radius:var(--r); background:#edf7f0; color:var(--tinta); font-size:14px; }
-  .paso button { margin-top:8px; }
-  .historial { list-style:none; padding:0; margin:10px 0 0; font-size:14px; }
-  .historial li { padding:9px 0; border-bottom:1px solid var(--linea); }
-  .historial small { color:var(--suave); display:block; }
-
-  @media (max-width:760px) {
-    .app { grid-template-columns:1fr; grid-template-rows:auto 62vh auto; grid-template-areas:"panel" "mapa" "pie"; height:auto; }
-    h1 { font-size:20px; }
-    aside { padding:20px 16px; border-right:0; border-bottom:1px solid var(--linea); }
-    #mapa { height:62vh; }
-    .pie { padding:12px 16px 16px; border-right:0; }
+  @media (min-width: 900px) {
+    .app { display:grid; grid-template-columns:420px 1fr; grid-template-rows:auto 1fr; height:100dvh; }
+    header { grid-column:1; border-right:1px solid var(--linea); }
+    .zona-mapa { grid-column:2; grid-row:1 / span 2; height:auto; }
+    .lateral { grid-column:1; grid-row:2; min-height:0; overflow:auto; border-right:1px solid var(--linea); }
+    .buscador { right:auto; width:420px; }
+    .capa-btn { bottom:auto; top:68px; }
+    .menu-capas { bottom:auto; top:118px; }
+    .escala { left:auto; width:380px; }
+    .leaflet-top.leaflet-right { top:0; }
   }
-  @media (max-width:420px) {
-    .fila { flex-wrap:wrap; }
-    .fila button { flex:1 1 100%; }
-  }
-  @media (prefers-reduced-motion:reduce) { * { transition:none !important; } button:hover, button:active { transform:none !important; } }
+  @media (prefers-reduced-motion:reduce) { * { transition:none !important; scroll-behavior:auto !important; } }
 </style>
 </head>
 <body>
+<!-- iconos:inicio -->
+<!-- Lucide v1.89.0 (ISC) · generado con herramientas/iconos_lucide.py -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<symbol id="i-bell-ring" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0" /><path d="M22 8c0-2.3-.8-4.3-2-6" /><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" /><path d="M4 2C2.8 3.7 2 5.7 2 8" /></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+<symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+<symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6" /></symbol>
+<symbol id="i-circle-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" /></symbol>
+<symbol id="i-circle-question-mark" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5" /><path d="M12 17h.01" /></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></symbol>
+<symbol id="i-clock-alert" viewBox="0 0 24 24"><path d="M12 6v6l4 2" /><path d="M20 12v5" /><path d="M20 21h.01" /><path d="M21.25 8.2A10 10 0 1 0 16 21.16" /></symbol>
+<symbol id="i-cloud-hail" viewBox="0 0 24 24"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242" /><path d="M16 14v2" /><path d="M8 14v2" /><path d="M16 20h.01" /><path d="M8 20h.01" /><path d="M12 16v2" /><path d="M12 22h.01" /></symbol>
+<symbol id="i-cloud-lightning" viewBox="0 0 24 24"><path d="M6 16.326A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.973" /><path d="m13 12-3 5h4l-3 5" /></symbol>
+<symbol id="i-cloud-sun" viewBox="0 0 24 24"><path d="M12 2v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="M20 12h2" /><path d="m19.07 4.93-1.41 1.41" /><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128" /><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6" /></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
+<symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6" /><path d="M10 14 21 3" /><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l4 2" /></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" /></symbol>
+<symbol id="i-key-round" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /><circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></symbol>
+<symbol id="i-locate-fixed" viewBox="0 0 24 24"><line x1="2" x2="5" y1="12" y2="12" /><line x1="19" x2="22" y1="12" y2="12" /><line x1="12" x2="12" y1="2" y2="5" /><line x1="12" x2="12" y1="19" y2="22" /><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="3" /></symbol>
+<symbol id="i-map-pin" viewBox="0 0 24 24"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0" /><circle cx="12" cy="10" r="3" /></symbol>
+<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" /></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /><circle cx="11" cy="11" r="8" /></symbol>
+<symbol id="i-smartphone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2" ry="2" /><path d="M12 18h.01" /></symbol>
+<symbol id="i-timer" viewBox="0 0 24 24"><line x1="10" x2="14" y1="2" y2="2" /><line x1="12" x2="15" y1="14" y2="11" /><circle cx="12" cy="14" r="8" /></symbol>
+<symbol id="i-trash-2" viewBox="0 0 24 24"><path d="M10 11v6" /><path d="M14 11v6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>
+<symbol id="i-zap" viewBox="0 0 24 24"><path d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z" /></symbol>
+</svg>
+<!-- iconos:fin -->
 <div class="app">
-  <aside>
-    <section>
-    <div class="titulo"><h1 class="marca"><img src="/logo.svg" alt="" width="42" height="42"><span>Granizo<span class="acento">Check</span></span></h1><button type="button" id="btnAyuda" class="link">¿Cómo funciona?</button></div>
-    <p class="lema">Alerta de granizo en Mendoza</p>
-    <p class="sub">Elegí tu casa, finca o campo y te avisamos cuando una tormenta fuerte o con granizo se acerca.
-      <br><span class="dato">Radar de la DACC, revisado cada 2 minutos</span></p>
-    </section>
+  <header>
+    <img src="/logo.svg" alt="" width="36" height="36">
+    <div><h1>Granizo<span>Check</span></h1><p class="lema">Alerta de granizo en Mendoza</p></div>
+    <button type="button" id="btnAyuda" class="icono-btn" aria-label="Cómo funciona" title="Cómo funciona"><svg class="ic"><use href="#i-circle-question-mark"/></svg></button>
+  </header>
 
-    <section>
-    <h2>1 · Tu lugar</h2>
-
-    <label for="buscar" style="margin-top:0">Buscar dirección o localidad <button type="button" class="info" aria-label="Ayuda" data-ayuda="Escribí una calle, barrio o localidad de Mendoza y elegí un resultado. También podés tocar el mapa o usar tu ubicación actual. Solo se aceptan lugares dentro de Mendoza.">i</button></label>
-    <div class="fila">
-      <input id="buscar" placeholder="Ej.: San Martín 1200, Luján de Cuyo" autocomplete="off">
-      <button id="btnBuscar" class="sec">Buscar lugar</button>
+  <div class="zona-mapa">
+    <div id="mapa" aria-label="Mapa del radar. Tocá el mapa para elegir tu lugar."></div>
+    <div class="buscador">
+      <div class="fila">
+        <div class="campo"><svg class="ic"><use href="#i-search"/></svg>
+          <label for="buscar" class="solo-lector">Buscar dirección o localidad</label>
+          <input id="buscar" type="search" enterkeyhint="search" placeholder="Buscar dirección o localidad" autocomplete="off">
+        </div>
+        <button type="button" id="btnGps" class="flotante" aria-label="Usar mi ubicación" title="Usar mi ubicación"><svg class="ic"><use href="#i-locate-fixed"/></svg></button>
+      </div>
+      <ul id="resultados" role="listbox" aria-label="Resultados de búsqueda"></ul>
     </div>
-    <ul id="resultados"></ul>
-    <button id="btnGps" class="sec ancho" style="margin-top:8px">📍 Usar mi ubicación</button>
-    <div class="ubic" id="ubic">También podés hacer clic en el mapa.</div>
-    <p class="nota">Cubre casi toda la provincia. El extremo sur (sur de Malargüe, la franja gris del mapa) todavía no tiene radar.</p>
-
-    <label for="nombre">Nombre del lugar <button type="button" class="info" aria-label="Ayuda" data-ayuda="Un nombre corto para reconocer el aviso, por ejemplo Casa o Finca norte. Aparece en el título de cada notificación.">i</button></label>
-    <input id="nombre" maxlength="40" placeholder="Ej.: Casa, Finca, Viñedo norte">
-
-    </section>
-
-    <section>
-    <h2>2 · Cómo avisarte <button type="button" class="info" aria-label="Ayuda" data-ayuda="Notificaciones del navegador: llegan a este dispositivo sin instalar nada. App ntfy: más insistente (puede sonar aunque el celular esté en silencio si lo configurás) y sirve en cualquier celular. Podés elegir las dos.">i</button></h2>
-    <label class="opcion"><input type="checkbox" id="canalPush"> Notificaciones en este dispositivo</label>
-    <div id="notaPush" class="nota"></div>
-    <label class="opcion"><input type="checkbox" id="canalNtfy"> App ntfy (Android o iPhone)</label>
-    <div id="guiaIos" class="paso" hidden></div>
-
-    <button id="btnSuscribir" class="primario">Activar avisos</button>
-    <div class="msg" id="msg"></div>
-
-    </section>
-
-    <section>
-    <h2>Mis avisos <button type="button" class="info" aria-label="Ayuda" data-ayuda="Con el código que te dimos al suscribirte podés ver los últimos avisos de tu ubicación o darte de baja. Guardalo: no se puede recuperar.">i</button></h2>
-    <input id="codigoBaja" placeholder="Código que recibiste al suscribirte" autocomplete="off">
-    <div class="fila" style="margin-top:8px">
-      <button id="btnHistorial" class="sec">Ver historial</button>
-      <button id="btnBaja" class="sec">Dar de baja</button>
+    <button type="button" id="btnCapas" class="capa-btn" aria-haspopup="true" aria-expanded="false" aria-controls="menuCapas">
+      <svg class="ic s"><use href="#i-layers"/></svg><span id="nombreCapa">Lluvia y tormentas</span><svg class="ic s"><use href="#i-chevron-down"/></svg>
+    </button>
+    <div id="menuCapas" class="menu-capas" role="menu" hidden>
+      <button type="button" role="menuitemradio" data-capa="dbz" aria-checked="true"><svg class="ic marca-sel"><use href="#i-check"/></svg>
+        <span><b>Lluvia y tormentas</b><small>Intensidad del radar ahora. Rojo y gris: posible granizo.</small></span></button>
+      <button type="button" role="menuitemradio" data-capa="granizo" aria-checked="false"><svg class="ic marca-sel"><use href="#i-check"/></svg>
+        <span><b>Granizo probable</b><small>Estimación de la DACC ahora. Las zonas son chicas: las marcamos con un círculo.</small></span></button>
+      <button type="button" role="menuitemradio" data-capa="dia" aria-checked="false"><svg class="ic marca-sel"><use href="#i-check"/></svg>
+        <span><b>Granizo de hoy</b><small>Historial desde las 8:00, no es en vivo.</small></span></button>
     </div>
-    <div class="msg" id="msgBaja"></div>
-    <ul id="historial" class="historial"></ul>
-    <button id="btnAvisos" class="link" type="button" hidden>Ver los avisos que llegaron a este dispositivo</button>
-
-    </section>
-
-    <section>
-    <h2>Capa del radar</h2>
-    <div class="leyenda">
-      <div class="capas"><div class="segmento" role="group" aria-label="Capa del radar"><button id="capaDbz" type="button" aria-pressed="true">Reflectividad</button><button id="capaGranizo" type="button" aria-pressed="false">Prob. granizo</button><button id="capaDia" type="button" aria-pressed="false" class="historico">🕘 Acumulado de hoy</button></div><button type="button" class="info" aria-label="Ayuda" data-ayuda="Reflectividad: intensidad de la lluvia; amarillo y naranja (48 dBZ o más) es tormenta fuerte, rojo (57 o más) puede traer granizo. Prob. granizo: estimación de la DACC ahora mismo, de verde (50 %) a rojo (90 % o más); las zonas suelen ser chicas, por eso las marcamos con un círculo. Acumulado de hoy: no es en vivo, es el historial de todo lo que tuvo probabilidad de granizo desde las 8 de la mañana. La imagen se actualiza sola cada 2 minutos.">i</button></div>
-      <div id="escala" class="escala" aria-hidden="true"></div>
-      <p id="estadoCapa" class="estado" hidden></p>
-      <p id="horaRadar"></p>
+    <div class="escala" id="cajaEscala">
+      <div id="grupos" class="grupos" aria-hidden="true"></div>
+      <div id="escala" class="numeros" aria-hidden="true"></div>
+      <p id="estadoCapa" hidden></p>
+      <p id="horaRadar" aria-live="polite">Cargando el radar…</p>
     </div>
-    </section>
-  </aside>
-  <div id="mapa"></div>
-  <p class="pie">Datos del radar: Dirección de Agricultura y Contingencias Climáticas de Mendoza. Búsqueda: © OpenStreetMap / Nominatim.
-      Esto es una prueba de concepto: no reemplaza los avisos oficiales.</p>
+  </div>
+
+  <div class="lateral">
+    <div class="panel">
+      <p class="intro" id="intro">Buscá tu casa, finca o campo, o tocá el mapa. Te avisamos cuando una tormenta fuerte o con granizo se acerque.</p>
+
+      <section class="tarjeta" id="tarjeta" aria-labelledby="tNombre">
+        <button type="button" class="cabeza" id="cabeza" aria-expanded="true" aria-controls="cuerpo" disabled>
+          <span class="ficha" id="ficha"><svg class="ic"><use id="fichaIcono" href="#i-map-pin"/></svg></span>
+          <span class="txt">
+            <span class="nombre" id="tNombre">Tu lugar</span>
+            <span class="donde" id="tDonde">Elegilo en el mapa y activá las alertas</span>
+            <span class="pastilla" id="tEstado" hidden></span>
+          </span>
+          <span class="flecha" id="flecha" hidden><svg class="ic"><use href="#i-chevron-down"/></svg></span>
+        </button>
+        <div class="resumen" id="tResumen" hidden></div>
+
+        <div class="cuerpo" id="cuerpo">
+          <!-- Lugar y nombre: el mismo formulario para activar y para editar -->
+          <div id="formLugar">
+            <div class="etiqueta">Lugar</div>
+            <div class="elegido" id="ubic" aria-live="polite"><svg class="ic"><use href="#i-map-pin"/></svg><span>Todavía no elegiste un lugar.</span></div>
+            <p class="nota">Cubre casi toda la provincia. El extremo sur (sur de Malargüe, la franja gris del mapa) todavía no tiene radar.</p>
+            <label for="nombre">Nombre del lugar
+              <button type="button" class="info" aria-label="Ayuda sobre el nombre" data-ayuda="Un nombre corto para reconocer el aviso, por ejemplo Casa o Finca norte. Aparece en el título de cada notificación."><svg class="ic s"><use href="#i-info"/></svg></button></label>
+            <input id="nombre" class="entrada" maxlength="40" placeholder="Ej.: Casa, Finca norte" autocomplete="off">
+
+            <div id="bloqueCanales">
+              <div class="etiqueta">Cómo avisarte
+                <button type="button" class="info" aria-label="Ayuda sobre los canales" data-ayuda="Notificaciones en este dispositivo: llegan sin instalar nada. App ntfy: más insistente (puede sonar con el celular en silencio si lo configurás) y sirve en cualquier celular. Podés elegir las dos."><svg class="ic s"><use href="#i-info"/></svg></button></div>
+              <label class="opcion" for="canalPush"><svg class="ic"><use href="#i-smartphone"/></svg>
+                <span class="t"><b>Notificaciones en este dispositivo</b><small id="notaPush">Recomendado. Llegan aunque la app esté cerrada.</small></span>
+                <input type="checkbox" id="canalPush"></label>
+              <div id="guiaIos" class="paso" hidden></div>
+              <button type="button" class="mas" id="btnOtras" aria-expanded="false" aria-controls="otrasOpciones"><svg class="ic s"><use href="#i-chevron-down"/></svg>Otras opciones (app ntfy)</button>
+              <div id="otrasOpciones" hidden>
+                <label class="opcion" for="canalNtfy"><svg class="ic"><use href="#i-bell-ring"/></svg>
+                  <span class="t"><b>App ntfy</b><small>Android o iPhone. Te damos un tema privado para pegar en la app.</small></span>
+                  <input type="checkbox" id="canalNtfy"></label>
+              </div>
+            </div>
+
+            <div id="notaEdicion" class="aviso-cambio" hidden><svg class="ic s"><use href="#i-info"/></svg>
+              <div>Se mantienen tus notificaciones, tu código y tu historial. Solo cambia el lugar que vigilamos.</div></div>
+            <button type="button" id="btnSuscribir" class="primario"><svg class="ic"><use href="#i-bell-ring"/></svg>Activar alertas</button>
+            <div class="acciones" id="accionesEdicion" hidden>
+              <button type="button" id="btnCancelar" class="secundario">Cancelar</button>
+              <button type="button" id="btnGuardar" class="secundario azul"><svg class="ic s"><use href="#i-check"/></svg>Guardar</button>
+            </div>
+            <div class="msg" id="msg" aria-live="polite"></div>
+            <button type="button" class="enlace" id="btnTengoCodigo" aria-expanded="false" aria-controls="bloqueCodigo"><svg class="ic s"><use href="#i-key-round"/></svg>¿Ya tenés un código?</button>
+            <div id="bloqueCodigo" hidden>
+              <label for="codigoBaja">Código que recibiste al suscribirte</label>
+              <div class="acciones" style="margin-top:0">
+                <input id="codigoBaja" class="entrada" autocomplete="off" spellcheck="false" style="flex:2">
+                <button type="button" id="btnVerCodigo" class="secundario">Ver</button>
+              </div>
+              <div class="msg" id="msgCodigo" aria-live="polite"></div>
+            </div>
+          </div>
+
+          <!-- Suscripción activa -->
+          <div id="detalle" hidden>
+            <div class="bloque"><h3><svg class="ic s"><use href="#i-history"/></svg>Historial</h3>
+              <ul class="historial" id="historial"></ul></div>
+            <button type="button" class="enlace" id="btnAvisos" hidden><svg class="ic s"><use href="#i-bell-ring"/></svg>Ver los avisos que llegaron a este dispositivo</button>
+            <div class="bloque"><h3>Avisos por</h3><p class="nota" id="tCanal" style="margin:0;font-size:15px;color:var(--tinta)"></p></div>
+            <div class="bloque"><h3>Código de baja</h3>
+              <div class="codigo"><code id="codigoTexto"></code><button type="button" id="btnCopiar"><svg class="ic s"><use href="#i-copy"/></svg><span>Copiar</span></button></div>
+              <p class="nota">Lo recordamos en este dispositivo. Sirve para ver tus avisos desde otro.</p></div>
+            <div class="acciones"><button type="button" id="btnEditar" class="secundario"><svg class="ic s"><use href="#i-pencil"/></svg>Editar lugar o nombre</button></div>
+            <button type="button" class="peligro" id="btnBaja"><svg class="ic s"><use href="#i-trash-2"/></svg><span>Eliminar lugar y dejar de recibir alertas</span></button>
+            <div class="msg" id="msgBaja" aria-live="polite"></div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <p class="pie">Datos del radar: Dirección de Agricultura y Contingencias Climáticas de Mendoza. Búsqueda: © OpenStreetMap / Nominatim.
+      Prueba de concepto: no reemplaza los avisos oficiales.</p>
+  </div>
 </div>
 
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
@@ -217,8 +379,8 @@
 <script src="/app.js" defer></script>
 <div id="globo" role="tooltip" hidden></div>
 <dialog id="avisos" aria-labelledby="avisosTitulo">
-  <div class="cuerpo">
-    <button type="button" class="cerrar" id="cerrarAvisos" aria-label="Cerrar" title="Cerrar">✕</button>
+  <div class="cuerpo-d">
+    <button type="button" class="cerrar" id="cerrarAvisos" aria-label="Cerrar" title="Cerrar"><svg class="ic"><use href="#i-x"/></svg></button>
     <h2 tabindex="-1" autofocus id="avisosTitulo">Último aviso</h2>
     <div id="avisoActual"></div>
     <h3 id="avisosPreviosTitulo" hidden>Avisos anteriores en este dispositivo</h3>
@@ -226,40 +388,32 @@
   </div>
 </dialog>
 <dialog id="ayuda" aria-labelledby="ayudaTitulo">
-  <div class="cuerpo">
-    <button type="button" class="cerrar" id="cerrarAyuda" aria-label="Cerrar" title="Cerrar">✕</button>
+  <div class="cuerpo-d">
+    <button type="button" class="cerrar" id="cerrarAyuda" aria-label="Cerrar" title="Cerrar"><svg class="ic"><use href="#i-x"/></svg></button>
     <h2 tabindex="-1" autofocus id="ayudaTitulo">Cómo funciona</h2>
-    <p>El monitor mira el radar de la Dirección de Agricultura y Contingencias Climáticas cada pocos minutos y te avisa al celular cuando se acerca una tormenta fuerte o con granizo al lugar que elegiste.</p>
+    <p>Miramos el radar de la Dirección de Agricultura y Contingencias Climáticas cada 2 minutos y te avisamos al celular cuando se acerca una tormenta fuerte o con granizo al lugar que elegiste.</p>
     <h3>1. Elegí tu lugar</h3>
-    <p>Buscalo por dirección, tocá el mapa o usá tu ubicación. El círculo es la zona cercana (15 km) y la cuña hacia el oeste y suroeste es de donde suelen venir las tormentas, por eso se vigila más lejos.</p>
-    <h3>2. Activá los avisos</h3>
-    <p><b>Notificaciones del navegador</b> (lo más simple): dejá marcada esa opción, tocá <b>Activar avisos</b> y aceptá el permiso. En Android y en la computadora funciona directo.</p>
-    <p><b>En iPhone o iPad</b> (iOS 16.4 o posterior): primero agregá esta página a la pantalla de inicio. En Safari tocá <b>Compartir</b> (el cuadrado con la flecha) → <b>Agregar a inicio</b>, abrí <b>Granizo MZA</b> desde el ícono nuevo y suscribite desde ahí.</p>
-    <p><b>App ntfy</b> (opcional, más insistente):</p>
+    <p>Buscalo arriba del mapa, tocá el mapa o usá tu ubicación. El círculo es la zona cercana (15 km) y la cuña hacia el oeste y suroeste es de donde suelen venir las tormentas, por eso se vigila más lejos.</p>
+    <h3>2. Activá las alertas</h3>
+    <p><b>Notificaciones en este dispositivo</b> (lo más simple): tocá <b>Activar alertas</b> y aceptá el permiso. En Android y en la computadora funciona directo.</p>
+    <p><b>En iPhone o iPad</b> (iOS 16.4 o posterior): primero agregá esta página a la pantalla de inicio. En Safari tocá <b>Compartir</b> y después <b>Agregar a inicio</b>, abrí <b>Granizo MZA</b> desde el ícono nuevo y activá las alertas desde ahí.</p>
+    <p><b>App ntfy</b> (en "Otras opciones", más insistente):</p>
     <ol>
       <li>Instalá la app gratuita <b>ntfy</b>: <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener">Android</a> · <a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noopener">iPhone</a>.</li>
-      <li>Tocá <b>Activar avisos</b> acá. Te damos un tema privado y un código.</li>
-      <li>En ntfy tocá <b>+</b>, pegá el tema y listo. Te llega un mensaje de confirmación.</li>
+      <li>Tocá <b>Activar alertas</b> acá. Te damos un tema privado.</li>
+      <li>En ntfy tocá <b>+</b>, pegá el tema y listo.</li>
     </ol>
     <h3>3. Qué avisos vas a recibir</h3>
-    <ul>
-      <li>⏱️ <b>Tormenta en camino</b>: una tormenta fuerte se mueve hacia tu lugar; incluye la hora estimada de llegada.</li>
-      <li>🟠 <b>Alerta preventiva</b>: tormenta fuerte en tu zona o acercándose.</li>
-      <li>🔴 <b>Alerta crítica de granizo</b>: núcleo con posible granizo a menos de 15 km.</li>
-      <li>🟢 <b>Fin de alerta</b>: 45 minutos sin núcleos fuertes.</li>
+    <ul class="lista-avisos">
+      <li><svg class="ic azul"><use href="#i-timer"/></svg><span><b>Tormenta en camino</b>: una tormenta fuerte se mueve hacia tu lugar, con la hora estimada de llegada.</span></li>
+      <li><svg class="ic ambar"><use href="#i-cloud-lightning"/></svg><span><b>Tormenta fuerte</b>: tormenta fuerte en tu zona o acercándose.</span></li>
+      <li><svg class="ic rojo"><use href="#i-cloud-hail"/></svg><span><b>Granizo probable</b>: núcleo con posible granizo a menos de 15 km.</span></li>
+      <li><svg class="ic verde"><use href="#i-cloud-sun"/></svg><span><b>Fin de alerta</b>: 45 minutos sin núcleos fuertes.</span></li>
     </ul>
     <p>No se repite el mismo aviso: solo cuando la situación empeora o como recordatorio cada 90 minutos.</p>
-    <h3>Colores del radar</h3>
-    <div class="escala">
-      <span style="background:rgb(0,112,0);color:#fff">20–30 lluvia débil</span><span style="background:rgb(8,127,219);color:#fff">30–35</span>
-      <span style="background:rgb(110,13,198);color:#fff">36–42 moderada</span><span style="background:rgb(210,136,59)">45–48</span>
-      <span style="background:rgb(250,196,49)">48–51 fuerte</span><span style="background:rgb(254,250,3)">51–54</span>
-      <span style="background:rgb(254,154,88)">54–57</span><span style="background:rgb(254,95,5)">57–60 posible granizo</span>
-      <span style="background:rgb(253,52,28);color:#fff">60–65</span><span style="background:rgb(128,128,128);color:#fff">65+</span>
-    </div>
-    <h3>Tu código</h3>
-    <p>Sirve para ver el historial de avisos y para darte de baja. Guardalo; también llega en el mensaje de confirmación de ntfy.</p>
-    <p class="leyenda">Es una prueba de concepto: no reemplaza los avisos oficiales. El extremo sur de Mendoza (sur de Malargüe) todavía no tiene cobertura de radar.</p>
+    <h3>Tu lugar, cuando ya está activo</h3>
+    <p>La tarjeta muestra el estado y el último aviso. Tocala para ver el historial, editar el lugar o el nombre (se mantienen tus notificaciones) o darte de baja. Lo recordamos en este dispositivo.</p>
+    <p class="nota">Es una prueba de concepto: no reemplaza los avisos oficiales. El extremo sur de Mendoza (sur de Malargüe) todavía no tiene cobertura de radar.</p>
   </div>
 </dialog>
 </body>
