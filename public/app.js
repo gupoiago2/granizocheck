@@ -65,7 +65,10 @@ function mostrarHora() {
   if (!cfg || !cfg.hora) return;
   const h = new Date(cfg.hora), min = Math.round((Date.now() - h) / 60000);
   if (tipoCapa === "dia") { $("horaRadar").textContent = `Probabilidad de granizo acumulada ${rangoDia()}.`; return; }
-  if (tipoCapa === "ayer") { $("horaRadar").textContent = "Probabilidad de granizo acumulada ayer, de 8:00 a 8:00."; return; }
+  if (tipoCapa === "ayer") {   // la DACC a veces deja de publicar el acumulado a la noche: se muestra hasta qué hora llega
+    const fin = cfg.granizo_ayer_hora ? new Date(cfg.granizo_ayer_hora).toLocaleTimeString("es-AR", ART) : null;
+    $("horaRadar").textContent = `Probabilidad de granizo acumulada ayer, desde las 8:00${fin ? ` hasta las ${fin}` : ""}.`; return;
+  }
   $("horaRadar").textContent = (tipoCapa === "dbz" ? "Intensidad del radar (dBZ)" : "Probabilidad de granizo") +
     " · " + h.toLocaleTimeString("es-AR", ART) + (min > 20 ? ` · demorado ${min} min` : ` · hace ${min} min`);
 }
