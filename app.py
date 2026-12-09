@@ -9,6 +9,8 @@
   GET|POST /api/check             un ciclo del monitor; lo llama el cron externo
                                   con  Authorization: Bearer <CRON_SECRET>
   GET  /api/salud                 último ciclo y mensajes ntfy del día (sin datos personales)
+  POST /api/reportes              reporte de granizo de un suscriptor: {codigo, tam, cuando, lat?, lon?}
+  GET  /api/reportes              reportes visibles en el mapa (últimas 3 h)
 
 Seguridad: temas de ntfy aleatorios de 128 bits generados acá, límite de altas y
 bajas por IP, tope diario de mensajes ntfy (el plan gratis de ntfy.sh corta
@@ -31,6 +33,7 @@ import requests
 from flask import Flask, jsonify, request, send_from_directory
 
 import almacenamiento as alm
+import reportes as rep
 import webpush
 import monitor_granizo as mg
 
@@ -45,12 +48,16 @@ ID_VALIDO = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 MAX_SUSCRIPCIONES = int(os.environ.get("MAX_SUSCRIPCIONES", "300"))
 ALTAS_POR_IP_HORA = int(os.environ.get("ALTAS_POR_IP_HORA", "5"))
 BAJAS_POR_IP_HORA = int(os.environ.get("BAJAS_POR_IP_HORA", "20"))
+REPORTES_POR_IP_HORA = int(os.environ.get("REPORTES_POR_IP_HORA", "3"))
+REPORTES_TOPE_DIARIO = int(os.environ.get("REPORTES_TOPE_DIARIO", "150"))
+REPORTE_CADA_MIN = 30          # un reporte cada 30 min por código
 NTFY_TOPE_DIARIO = int(os.environ.get("NTFY_TOPE_DIARIO", "250"))
 # Por encima de este número de mensajes en el día se frenan las altas, para que
 # lo que queda del cupo de ntfy.sh quede para las alertas.
 NTFY_RESERVA_ALTAS = int(os.environ.get("NTFY_RESERVA_ALTAS", "200"))
 CFG = mg.cargar_config(AQUI / "config.json")
 _cache_radar = {"t": 0.0, "datos": None}
+_cache_reportes = {"t": 0.0, "datos": None}
 
 
 CSP = "; ".join([
@@ -134,13 +141,17 @@ def archivar_dias_cerrados(db) -> list[str]:
             continue
         r = requests.get(f"{mg.BASE_WEB}/{dia}/manga_afectacion_diaria.json", headers=UA, timeout=10)
         db.hset(ARCHIVO_AFECTACION, dia, r.text if r.ok else "null")
+        try:
+            rep.puntuar_con_dacc(db, dia, r.json() if r.ok else None)
+        except Exception as e:
+            log.warning("No pude cruzar reportes con la DACC: %s", type(e).__name__)
         m = requests.get(f"{mg.BASE_WEB}/{dia}/_granizo_manga.png", headers=UA, timeout=15)
         if m.ok and len(m.content) < 200_000:
             db.hset(ARCHIVO_MANGA, f"{dia}_granizo_manga", base64.b64encode(m.content).decode())
         nuevos.append(dia)
     if nuevos:   # rotación: solo los últimos ARCHIVO_DIAS días
         limite = (ahora - timedelta(days=ARCHIVO_DIAS)).strftime("%Y%m%d")
-        for hash_ in (ARCHIVO_AFECTACION, ARCHIVO_MANGA):
+        for hash_ in (ARCHIVO_AFECTACION, ARCHIVO_MANGA, rep.CLAVE_ARCHIVO):
             for campo in db.hkeys(hash_):
                 if campo[:8] < limite:
                     db.hdel(hash_, campo)
@@ -247,11 +258,33 @@ def manga_del_dia(idx: dict, ahora: datetime) -> tuple[str | None, str | None]:
     return (mejor[1], mejor[0].isoformat()) if mejor else (None, None)
 
 
+def manga_de_ayer(idx: dict, ahora: datetime) -> tuple[str | None, str | None]:
+    """Acumulado de granizo completo del día operativo anterior: el último publicado antes
+    de que empiece el día en curso (está en la carpeta de ese día o en la siguiente)."""
+    inicio = ahora.replace(hour=11, minute=0, second=0, microsecond=0)
+    if ahora < inicio:
+        inicio -= timedelta(days=1)
+    desde = inicio - timedelta(days=1)
+    mejor = None
+    for dia in sorted(idx)[-3:]:
+        for f in idx[dia]:
+            if not (f.endswith("_granizo_manga.png") and f[:6].isdigit()):
+                continue
+            try:
+                t = datetime.strptime(dia + f[:6], "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            if desde <= t < inicio and (mejor is None or t > mejor[0]):
+                mejor = (t, f"{mg.BASE_WEB}/{dia}/{f}")
+    return (mejor[1], mejor[0].isoformat()) if mejor else (None, None)
+
+
 @app.get("/api/radar")
 def radar():
     if time.time() - _cache_radar["t"] > 60 or not _cache_radar["datos"]:
         datos = {"limites": [[mg.LAT_S, mg.LON_O], [mg.LAT_N, mg.LON_E]],
-                 "mendoza": mg.MENDOZA, "dbz": None, "granizo": None, "granizo_dia": None, "granizo_dia_hora": None, "zonas_granizo": None, "hora": None,
+                 "mendoza": mg.MENDOZA, "dbz": None, "granizo": None, "granizo_dia": None, "granizo_dia_hora": None,
+                 "granizo_ayer": None, "granizo_ayer_hora": None, "zonas_granizo": None, "hora": None,
                  "radio_km": CFG["radio_km"], "margen_km": CFG["margen_aguas_arriba_km"],
                  "sector": [CFG["sector_desde_grados"], CFG["sector_hasta_grados"]]}
         try:
@@ -268,6 +301,7 @@ def radar():
                 except Exception as e:
                     log.warning("No pude leer la capa de granizo: %s", type(e).__name__)
             datos["granizo_dia"], datos["granizo_dia_hora"] = manga_del_dia(idx, datetime.now(timezone.utc))
+            datos["granizo_ayer"], datos["granizo_ayer_hora"] = manga_de_ayer(idx, datetime.now(timezone.utc))
             datos["hora"] = datetime.strptime(dia + hhmmss, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc).isoformat()
         except Exception as e:
             log.warning("No pude leer el índice del radar: %s", e)
@@ -353,6 +387,7 @@ def ver_suscripcion(sid):
     return jsonify(nombre=s["nombre"], lat=s["lat"], lon=s["lon"], alta=s.get("alta"),
                    departamento=s.get("departamento"), distrito=s.get("distrito"),
                    nivel_activo=ev.get("nivel_activo", 0), push="push" in s, ntfy=s.get("usar_ntfy", True),
+                   reportar_desde=_reportar_desde(s),
                    historial=list(reversed(historial)))
 
 
@@ -374,6 +409,112 @@ def recuperar_por_push():
         if (s.get("push") or {}).get("endpoint") == endpoint:
             return jsonify(id=sid, nombre=s["nombre"], lat=s["lat"], lon=s["lon"])
     return jsonify(error="Este dispositivo no tiene una suscripción con notificaciones."), 404
+
+
+def _reportar_desde(s: dict) -> str | None:
+    """Desde cuándo esta suscripción puede reportar granizo (None = ya puede)."""
+    try:
+        desde = datetime.fromisoformat(s["alta"]) + timedelta(hours=rep.ANTIGUEDAD_MIN_H)
+    except (KeyError, TypeError, ValueError):
+        return None          # suscripciones de antes de guardar la fecha de alta
+    return desde.isoformat() if desde > datetime.now(timezone.utc) else None
+
+
+def _radar_en(lat: float, lon: float, desde: datetime, hasta: datetime) -> dict:
+    """Mira el radar de la DACC a la hora del reporte. Si no hay datos, no descarta el reporte."""
+    try:
+        sesion = requests.Session()
+        sesion.headers.update(UA)
+        idx = sesion.get(f"{mg.BASE_WEB}/file_list.json", timeout=10).json()
+
+        def bajar(dia, archivo):
+            try:
+                r = sesion.get(f"{mg.BASE_WEB}/{dia}/{archivo}", timeout=10)
+                return r.content if r.ok else None
+            except Exception:
+                return None
+        return rep.verificar_radar(lat, lon, desde, hasta, idx, bajar, CFG)
+    except Exception as e:
+        log.warning("Reporte sin radar: %s", type(e).__name__)
+        return {"dbz": 0, "prob": 0, "imagenes": 0, "metodo": None, "a_favor": False, "sin_datos": True}
+
+
+@app.post("/api/reportes")
+def reportar():
+    """Reporte de granizo de un suscriptor. Nunca se descarta: el radar solo decide si se
+    muestra enseguida ("radar") o si espera un segundo reporte independiente ("sin_confirmar")."""
+    d = request.get_json(silent=True) or {}
+    tam, cuando, sid = str(d.get("tam") or ""), str(d.get("cuando") or ""), str(d.get("codigo") or "")
+    if tam not in rep.TAMANOS or cuando not in rep.CUANDO:
+        return jsonify(error="Elegí el tamaño y cuándo cayó."), 400
+    db = _db()
+    if _excede(db, "reporte", REPORTES_POR_IP_HORA):
+        return _demasiados()
+    texto = db.hget(alm.CLAVE_SUSCRIPCIONES, sid) if ID_VALIDO.match(sid) else None
+    if not texto:
+        return jsonify(error="Para reportar hace falta tener avisos activos en este dispositivo."), 403
+    s = json.loads(texto)
+    desde_cuando = _reportar_desde(s)
+    if desde_cuando:
+        return jsonify(error="Podés reportar a partir de las 24 horas de activar los avisos.",
+                       reportar_desde=desde_cuando), 403
+    try:
+        lat = float(d.get("lat", s["lat"]))
+        lon = float(d.get("lon", s["lon"]))
+    except (TypeError, ValueError):
+        return jsonify(error="Latitud o longitud inválida."), 400
+    if rep.km_entre(lat, lon, float(s["lat"]), float(s["lon"])) > rep.RADIO_REPORTE_KM:
+        return jsonify(error=f"Solo se puede reportar a menos de {rep.RADIO_REPORTE_KM} km de tu lugar."), 400
+    codigo = hashlib.sha256(sid.encode()).hexdigest()[:12]
+    if db.incr(f"granizo:reporte:codigo:{codigo}", REPORTE_CADA_MIN * 60) > 1:
+        return jsonify(error="Ya mandaste un reporte hace poco. Podés mandar otro en media hora."), 429
+    ahora = datetime.now(timezone.utc)
+    if db.incr("granizo:reportes:dia:" + ahora.strftime("%Y%m%d"), 2 * 86400) > REPORTES_TOPE_DIARIO:
+        return jsonify(error="Hoy se alcanzó el máximo de reportes. Gracias igual."), 503
+    desde, hasta = rep.ventana(cuando, ahora)
+    radar = _radar_en(lat, lon, desde, hasta)
+    rid = secrets.token_hex(5)
+    r = {"id": rid, "c": codigo, "ip": _ip()[:12], "lat": rep.redondear(lat), "lon": rep.redondear(lon),
+         "tam": tam, "cuando": cuando, "desde": desde.isoformat(timespec="minutes"),
+         "hasta": hasta.isoformat(timespec="minutes"), "recibido": ahora.isoformat(timespec="seconds"),
+         "dbz": radar["dbz"], "prob": radar["prob"], "met": radar["metodo"],
+         "conf": "radar" if radar["a_favor"] else "sin_confirmar",
+         "dep": s.get("departamento"), "dis": s.get("distrito")}
+    recientes = rep.podar_recientes(db, db.hgetall(rep.CLAVE_RECIENTES), ahora)
+    otros = sum(1 for o in recientes if rep.corroboran(r, o))
+    compacto = json.dumps(r, separators=(",", ":"))
+    db.hset(rep.CLAVE_RECIENTES, rid, compacto)
+    db.hset(rep.CLAVE_ARCHIVO, f"{rep.dia_operativo(hasta)}-{rid}", compacto)
+    _cache_reportes["t"] = 0.0
+    visible = r["conf"] == "radar" or otros > 0
+    log.info("Reporte %s conf=%s otros=%d dbz=%s prob=%s", rid, r["conf"], otros, r["dbz"], r["prob"])
+    if r["conf"] == "radar":
+        mensaje = "Gracias. El radar vio una tormenta fuerte cerca a esa hora: tu reporte ya está en el mapa."
+    elif visible:
+        mensaje = "Gracias. Otra persona reportó lo mismo cerca: tu reporte ya está en el mapa como sin confirmar por radar."
+    else:
+        mensaje = ("Gracias. El radar no muestra una tormenta fuerte cerca a esa hora, así que tu reporte "
+                   "queda guardado y aparece en el mapa si otra persona reporta lo mismo.")
+    return jsonify(ok=True, conf=r["conf"], visible=visible, mensaje=mensaje,
+                   radar={"dbz": r["dbz"], "prob": r["prob"], "sin_datos": radar["sin_datos"]}), 201
+
+
+@app.get("/api/reportes")
+def ver_reportes():
+    if time.time() - _cache_reportes["t"] > 60 or _cache_reportes["datos"] is None:
+        db = _db()
+        lista = []
+        for texto in db.hgetall(rep.CLAVE_RECIENTES).values():
+            try:
+                lista.append(json.loads(texto))
+            except (TypeError, ValueError):
+                pass
+        _cache_reportes.update(t=time.time(), datos=rep.visibles(lista, datetime.now(timezone.utc)))
+    resp = jsonify(reportes=_cache_reportes["datos"], horas=rep.MAPA_HORAS,
+                   aviso="Reportes de personas suscriptas. No son datos oficiales.")
+    # La CDN de Vercel lo sirve 1 min sin volver a Redis (cuida el cupo gratis de Upstash)
+    resp.headers["Cache-Control"] = "public, max-age=60, s-maxage=60"
+    return resp
 
 
 @app.patch("/api/suscripciones/<sid>")

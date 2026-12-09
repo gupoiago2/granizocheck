@@ -777,3 +777,171 @@ def test_manga_del_dia_sigue_en_la_carpeta_del_dia_operativo():
     idx["20261209"].append("013400_granizo_manga.png")
     url, _ = aplicacion.manga_del_dia(idx, datetime(2026, 12, 9, 1, 35, tzinfo=timezone.utc))
     assert url.endswith("/20261209/013400_granizo_manga.png")
+
+
+# --- Reportes de usuarios -------------------------------------------------------
+import reportes as rep  # noqa: E402
+
+
+def _alta_vieja(cliente, horas=30, lat=LAT, lon=LON, nombre="Casa"):
+    """Alta y la fecha de alta corrida `horas` hacia atrás (para pasar la regla de 24 h)."""
+    import app as aplicacion
+    sid = cliente.post("/api/suscripciones", json={"lat": lat, "lon": lon, "nombre": nombre}).get_json()["id"]
+    db = aplicacion._db()
+    s = json.loads(db.hget(alm.CLAVE_SUSCRIPCIONES, sid))
+    s["alta"] = (datetime.now(timezone.utc) - timedelta(hours=horas)).isoformat()
+    db.hset(alm.CLAVE_SUSCRIPCIONES, sid, json.dumps(s))
+    return sid
+
+
+def _radar_falso(monkeypatch, a_favor):
+    import app as aplicacion
+    monkeypatch.setattr(aplicacion, "_radar_en", lambda *a: {
+        "dbz": 57 if a_favor else 20, "prob": 70 if a_favor else 0, "imagenes": 3,
+        "metodo": "imagenes", "a_favor": a_favor, "sin_datos": False})
+
+
+def _ip(n):
+    return {"X-Real-IP": f"10.0.0.{n}"}
+
+
+def test_reporte_con_radar_a_favor_se_ve_enseguida(cliente, monkeypatch):
+    import app as aplicacion
+    _radar_falso(monkeypatch, True)
+    sid = _alta_vieja(cliente)
+    r = cliente.post("/api/reportes", json={"codigo": sid, "tam": "uva", "cuando": "ahora"})
+    assert r.status_code == 201 and r.get_json()["visible"] and r.get_json()["conf"] == "radar"
+    aplicacion._cache_reportes["t"] = 0
+    v = cliente.get("/api/reportes")
+    assert "s-maxage" in v.headers["Cache-Control"]
+    lista = v.get_json()["reportes"]
+    assert len(lista) == 1 and lista[0]["lat"] == round(LAT, 2)       # redondeado a ~1 km
+    # archivado para calibrar
+    db = aplicacion._db()
+    assert len(db.hkeys(rep.CLAVE_ARCHIVO)) == 1
+
+
+def test_reporte_sin_radar_necesita_dos_independientes(cliente, monkeypatch):
+    import app as aplicacion
+    _radar_falso(monkeypatch, False)
+    a = _alta_vieja(cliente, nombre="A")
+    b = _alta_vieja(cliente, nombre="B", lat=LAT + 0.01)
+    r1 = cliente.post("/api/reportes", json={"codigo": a, "tam": "arveja", "cuando": "30min"}, headers=_ip(1))
+    assert r1.status_code == 201 and not r1.get_json()["visible"]
+    aplicacion._cache_reportes["t"] = 0
+    assert cliente.get("/api/reportes").get_json()["reportes"] == []      # guardado, no visible
+    r2 = cliente.post("/api/reportes", json={"codigo": b, "tam": "uva", "cuando": "ahora"}, headers=_ip(2))
+    assert r2.get_json()["visible"]
+    aplicacion._cache_reportes["t"] = 0
+    lista = cliente.get("/api/reportes").get_json()["reportes"]
+    assert len(lista) == 2 and all(x["conf"] == "sin_confirmar" and x["otros"] == 1 for x in lista)
+
+
+def test_misma_conexion_no_corrobora(cliente, monkeypatch):
+    import app as aplicacion
+    _radar_falso(monkeypatch, False)
+    a = _alta_vieja(cliente, nombre="A")
+    b = _alta_vieja(cliente, nombre="B")
+    cliente.post("/api/reportes", json={"codigo": a, "tam": "uva", "cuando": "ahora"}, headers=_ip(7))
+    r = cliente.post("/api/reportes", json={"codigo": b, "tam": "uva", "cuando": "ahora"}, headers=_ip(7))
+    assert not r.get_json()["visible"]
+
+
+def test_reporte_reglas_y_limites(cliente, monkeypatch):
+    _radar_falso(monkeypatch, True)
+    nueva = cliente.post("/api/suscripciones", json={"lat": LAT, "lon": LON, "nombre": "Nueva"}).get_json()["id"]
+    r = cliente.post("/api/reportes", json={"codigo": nueva, "tam": "uva", "cuando": "ahora"})
+    assert r.status_code == 403 and r.get_json()["reportar_desde"]          # menos de 24 h
+    assert cliente.get(f"/api/suscripciones/{nueva}").get_json()["reportar_desde"]
+    sid = _alta_vieja(cliente)
+    assert cliente.get(f"/api/suscripciones/{sid}").get_json()["reportar_desde"] is None
+    assert cliente.post("/api/reportes", json={"codigo": "noexiste12345", "tam": "uva", "cuando": "ahora"}).status_code == 403
+    assert cliente.post("/api/reportes", json={"codigo": sid, "tam": "sandia", "cuando": "ahora"}).status_code == 400
+    lejos = cliente.post("/api/reportes", json={"codigo": sid, "tam": "uva", "cuando": "ahora",
+                                                "lat": LAT + 0.3, "lon": LON})
+    assert lejos.status_code == 400                                        # más de 10 km
+    assert cliente.post("/api/reportes", json={"codigo": sid, "tam": "uva", "cuando": "ahora"},
+                        headers=_ip(3)).status_code == 201
+    otra = cliente.post("/api/reportes", json={"codigo": sid, "tam": "uva", "cuando": "1h"}, headers=_ip(4))
+    assert otra.status_code == 429                                          # 1 cada 30 min por código
+
+
+def test_limite_de_reportes_por_ip(cliente, monkeypatch):
+    _radar_falso(monkeypatch, True)
+    sids = [_alta_vieja(cliente, nombre=f"P{i}") for i in range(4)]
+    codigos = [cliente.post("/api/reportes", json={"codigo": s, "tam": "uva", "cuando": "ahora"},
+                            headers=_ip(9)).status_code for s in sids]
+    assert codigos == [201, 201, 201, 429]
+
+
+def test_ventanas_de_tiempo():
+    ahora = datetime(2026, 12, 9, 2, 0, tzinfo=timezone.utc)          # 23:00 del 8/12 en Mendoza
+    d, h = rep.ventana("ahora", ahora)
+    assert h == ahora and (h - d) == timedelta(minutes=15)
+    d, h = rep.ventana("anoche", datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc))   # 11:00 ART
+    assert d.astimezone(mg.HORA_ARG).hour == 20 and h.astimezone(mg.HORA_ARG).hour == 7
+    assert rep.ventana("mañana", ahora) is None
+    assert rep.dia_operativo(datetime(2026, 12, 9, 5, tzinfo=timezone.utc)) == "20261208"
+
+
+def test_verificar_radar_con_imagenes_y_acumulado():
+    c = cfg()
+    tormenta = lienzo()
+    mancha(tormenta, punto_a(5, 270), 3, DBZ[57])
+    limpio = lienzo()
+    archivos = {"20261208": ["220000_dbz.png", "220200_dbz.png", "220200_granizo.png",
+                             "215800_dbz_manga.png", "215800_granizo_manga.png"]}
+    vistos = []
+
+    def bajar(dia, f):
+        vistos.append(f)
+        return png(tormenta if f.startswith("220200_dbz") or "manga" in f else limpio)
+    t = datetime(2026, 12, 8, 22, 3, tzinfo=timezone.utc)
+    v = rep.verificar_radar(LAT, LON, t - timedelta(minutes=15), t, archivos, bajar, c)
+    assert v["a_favor"] and v["dbz"] == 57 and v["imagenes"] == 2 and v["metodo"] == "imagenes"
+    # lejos (30 km) no cuenta
+    lat_lejos = LAT + 30 / 110.9
+    assert not rep.verificar_radar(lat_lejos, LON, t - timedelta(minutes=15), t, archivos, bajar, c)["a_favor"]
+    # ventana larga: usa el acumulado del día
+    v = rep.verificar_radar(LAT, LON, t - timedelta(hours=10), t, archivos, bajar, c)
+    assert v["metodo"] == "acumulado" and v["a_favor"]
+    # sin imágenes en la ventana: sin datos, pero no se descarta
+    v = rep.verificar_radar(LAT, LON, t - timedelta(days=3, minutes=15), t - timedelta(days=3), archivos, bajar, c)
+    assert v["sin_datos"] and not v["a_favor"]
+
+
+def test_reportes_viejos_salen_del_mapa_y_de_recientes(tmp_path):
+    db = alm.ArchivoLocal(tmp_path / "d.json")
+    ahora = datetime(2026, 12, 9, 20, tzinfo=timezone.utc)
+
+    def r(rid, horas, conf="radar"):
+        t = ahora - timedelta(hours=horas)
+        return {"id": rid, "c": rid, "ip": rid, "lat": LAT, "lon": LON, "tam": "uva", "cuando": "ahora",
+                "desde": t.isoformat(), "hasta": t.isoformat(), "recibido": t.isoformat(), "conf": conf}
+    for x in (r("a", 1), r("b", 5), r("c", 30)):
+        db.hset(rep.CLAVE_RECIENTES, x["id"], json.dumps(x))
+    vivos = rep.podar_recientes(db, db.hgetall(rep.CLAVE_RECIENTES), ahora)
+    assert sorted(x["id"] for x in vivos) == ["a", "b"] and "c" not in db.hkeys(rep.CLAVE_RECIENTES)
+    assert [x["hace_min"] for x in rep.visibles(vivos, ahora)] == [60]       # 5 h: fuera del mapa
+
+
+def test_reportes_suman_confianza_con_la_dacc(tmp_path):
+    db = alm.ArchivoLocal(tmp_path / "d.json")
+    base = {"c": "abc", "ip": "x", "lat": LAT, "lon": LON, "conf": "sin_confirmar"}
+    db.hset(rep.CLAVE_ARCHIVO, "20261208-1", json.dumps({**base, "dep": "Luján de Cuyo", "dis": "Chacras de Coria"}))
+    db.hset(rep.CLAVE_ARCHIVO, "20261208-2", json.dumps({**base, "c": "def", "dep": "Lavalle", "dis": "Costa de Araujo"}))
+    db.hset(rep.CLAVE_ARCHIVO, "20261207-3", json.dumps({**base, "dep": "Luján de Cuyo", "dis": "Chacras de Coria"}))
+    afect = [{"departamento": "Luján de Cuyo", "distrito": "Chacras de Coria", "prob_max": 90}]
+    assert rep.puntuar_con_dacc(db, "20261208", afect) == 1
+    assert json.loads(db.hget(rep.CLAVE_ARCHIVO, "20261208-2"))["dacc"] is False
+    assert db.hget(rep.CLAVE_REPUTACION, "abc") == "1"
+    assert rep.puntuar_con_dacc(db, "20261208", afect) == 0                  # no cuenta dos veces
+
+
+def test_manga_de_ayer():
+    import app as aplicacion
+    idx = {"20261207": ["120000_granizo_manga.png", "235800_granizo_manga.png"],
+           "20261208": ["030000_granizo_manga.png", "120000_granizo_manga.png"],
+           "20261209": ["010000_dbz.png"]}
+    url, hora = aplicacion.manga_de_ayer(idx, datetime(2026, 12, 9, 1, 30, tzinfo=timezone.utc))
+    assert url.endswith("20261208/030000_granizo_manga.png")           # cierre del día 7 (11 UTC 7 -> 11 UTC 8)

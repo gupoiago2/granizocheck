@@ -2,7 +2,7 @@
 const NOMINATIM = "https://nominatim.openstreetmap.org";
 const $ = (id) => document.getElementById(id);
 const ZONA_ART = "America/Argentina/Mendoza";
-let cfg = null, punto = null, marcador = null, zona = [], capa = null, tipoCapa = "dbz";
+let cfg = null, punto = null, marcador = null, zona = [], capa = null, tipoCapa = "dbz", verReportes = true;
 
 // Íconos de Lucide del sprite de index.html
 function icono(nombre, clase) {
@@ -42,7 +42,7 @@ async function cargarRadar() {
     if (!cfg) $("horaRadar").textContent = "No pude cargar el radar. Reintento en 2 minutos.";
     return;
   }
-  const primeraVez = !cfg, cambio = !cfg || cfg.dbz !== nuevo.dbz || cfg.granizo !== nuevo.granizo || cfg.granizo_dia !== nuevo.granizo_dia;
+  const primeraVez = !cfg, cambio = !cfg || cfg.dbz !== nuevo.dbz || cfg.granizo !== nuevo.granizo || cfg.granizo_dia !== nuevo.granizo_dia || cfg.granizo_ayer !== nuevo.granizo_ayer;
   cfg = nuevo;
   if (primeraVez) {
     const m = cfg.mendoza;
@@ -58,12 +58,14 @@ async function cargarRadar() {
     }).addTo(mapa);
   }
   if (cambio) pintarCapa(); else mostrarHora();
+  cargarReportes();
 }
 
 function mostrarHora() {
   if (!cfg || !cfg.hora) return;
   const h = new Date(cfg.hora), min = Math.round((Date.now() - h) / 60000);
   if (tipoCapa === "dia") { $("horaRadar").textContent = `Probabilidad de granizo acumulada ${rangoDia()}.`; return; }
+  if (tipoCapa === "ayer") { $("horaRadar").textContent = "Probabilidad de granizo acumulada ayer, de 8:00 a 8:00."; return; }
   $("horaRadar").textContent = (tipoCapa === "dbz" ? "Intensidad del radar (dBZ)" : "Probabilidad de granizo") +
     " · " + h.toLocaleTimeString("es-AR", ART) + (min > 20 ? ` · demorado ${min} min` : ` · hace ${min} min`);
 }
@@ -74,9 +76,9 @@ const ESCALAS = {
         ["#fe9a58", "54"], ["#fe5f05", "57"], ["#fd341c", "60", 1], ["#808080", "65+", 1]],
   granizo: [["#006400", "50 %", 1], ["#9acd32", "60 %"], ["#ff7f50", "70 %"], ["#ff4500", "80 %", 1], ["#ff0000", "90 %", 1]],
 };
-ESCALAS.dia = ESCALAS.granizo;
+ESCALAS.dia = ESCALAS.ayer = ESCALAS.granizo;
 const GRUPOS_DBZ = [["Débil", 4, "g1"], ["Fuerte", 3, "g2"], ["Granizo", 3, "g3"]];
-const NOMBRES_CAPA = { dbz: "Lluvia y tormentas", granizo: "Granizo probable", dia: "Granizo de hoy" };
+const NOMBRES_CAPA = { dbz: "Lluvia y tormentas", granizo: "Granizo probable", dia: "Granizo de hoy", ayer: "Granizo de ayer" };
 const COLOR_PROB = (p) => (ESCALAS.granizo.filter(([, t]) => parseInt(t) <= p).pop() || ESCALAS.granizo[0])[0];
 let marcasGranizo = null;
 
@@ -103,9 +105,9 @@ function rangoDia() {
 let sello = null;
 function mostrarSello() {
   if (sello) { mapa.removeControl(sello); sello = null; }
-  if (tipoCapa !== "dia") return;
+  if (tipoCapa !== "dia" && tipoCapa !== "ayer") return;
   sello = L.control({ position: "topright" });
-  sello.onAdd = () => { const d = el("div", "", { className: "sello" }); d.append(icono("history", "s"), "Historial de hoy"); return d; };
+  sello.onAdd = () => { const d = el("div", "", { className: "sello" }); d.append(icono("history", "s"), tipoCapa === "dia" ? "Historial de hoy" : "Historial de ayer"); return d; };
   sello.addTo(mapa);
 }
 
@@ -113,11 +115,16 @@ function pintarZonas() {
   if (marcasGranizo) { mapa.removeLayer(marcasGranizo); marcasGranizo = null; }
   const est = $("estadoCapa");
   est.hidden = tipoCapa === "dbz";
-  est.classList.toggle("historico", tipoCapa === "dia");
+  est.classList.toggle("historico", tipoCapa === "dia" || tipoCapa === "ayer");
   mostrarSello();
   if (tipoCapa === "dia") {
     est.textContent = cfg.granizo_dia ? "No es en vivo: incluye tormentas que ya pasaron."
                                       : "La DACC todavía no publicó el acumulado de hoy.";
+    return;
+  }
+  if (tipoCapa === "ayer") {
+    est.textContent = cfg.granizo_ayer ? "No es en vivo: muestra dónde hubo probabilidad de granizo ayer."
+                                       : "La DACC no tiene publicado el acumulado de ayer.";
     return;
   }
   if (tipoCapa !== "granizo") return;
@@ -133,7 +140,7 @@ function pintarZonas() {
 }
 
 function pintarCapa() {
-  const url = { dbz: cfg.dbz, granizo: cfg.granizo, dia: cfg.granizo_dia }[tipoCapa];
+  const url = { dbz: cfg.dbz, granizo: cfg.granizo, dia: cfg.granizo_dia, ayer: cfg.granizo_ayer }[tipoCapa];
   $("nombreCapa").textContent = NOMBRES_CAPA[tipoCapa];
   document.querySelectorAll("#menuCapas [data-capa]").forEach(b => b.setAttribute("aria-checked", b.dataset.capa === tipoCapa));
   pintarEscala();
@@ -168,6 +175,10 @@ function abrirMenuCapas(abrir) {
   $("menuCapas").hidden = !abrir; $("btnCapas").setAttribute("aria-expanded", abrir);
   if (abrir) $("menuCapas").querySelector('[aria-checked="true"]').focus();
 }
+$("capaReportes").onclick = () => {
+  verReportes = !verReportes; $("capaReportes").setAttribute("aria-checked", verReportes);
+  abrirMenuCapas(false); $("btnCapas").focus(); pintarReportes();
+};
 $("btnCapas").onclick = (e) => { e.stopPropagation(); abrirMenuCapas($("menuCapas").hidden); };
 document.querySelectorAll("#menuCapas [data-capa]").forEach(b => b.onclick = () => {
   tipoCapa = b.dataset.capa; abrirMenuCapas(false); $("btnCapas").focus(); if (cfg) pintarCapa();
@@ -177,6 +188,83 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("menu
 L.DomEvent.disableClickPropagation($("btnCapas")); L.DomEvent.disableClickPropagation($("menuCapas"));
 L.DomEvent.disableClickPropagation(document.querySelector(".buscador")); L.DomEvent.disableClickPropagation($("cajaEscala"));
 L.DomEvent.disableScrollPropagation($("menuCapas")); L.DomEvent.disableScrollPropagation(document.querySelector(".buscador"));
+
+// --- Reportes de usuarios ---------------------------------------------------------
+// Aparecen si el radar vio una tormenta fuerte cerca a esa hora, o si hay dos reportes
+// independientes cerca ("sin confirmar por radar"). Nunca disparan alertas.
+let reportes = [], marcasReportes = null;
+const TAMANO = { arveja: "chico (arveja)", uva: "mediano (uva)", nuez: "grande (nuez o más)" };
+const haceTexto = (m) => m < 60 ? `hace ${Math.max(1, m)} min` : `hace ${Math.round(m / 60)} h`;
+
+async function cargarReportes() {
+  try {
+    const r = await fetch("/api/reportes");
+    if (!r.ok) return;
+    reportes = (await r.json()).reportes || [];
+  } catch (e) { return; }
+  pintarReportes();
+}
+function pintarReportes() {
+  if (marcasReportes) { mapa.removeLayer(marcasReportes); marcasReportes = null; }
+  const est = $("estadoReportes");
+  est.hidden = !verReportes || !reportes.length;
+  if (!verReportes || !reportes.length) return;
+  marcasReportes = L.layerGroup(reportes.map((x) => {
+    const radar = x.conf === "radar";
+    const pin = el("div", "", { className: "pin-reporte" + (radar ? "" : " sin") });
+    pin.appendChild(icono(radar ? "cloud-hail" : "circle-dashed"));
+    const quien = x.otros ? `${x.otros + 1} reportes cerca` : "1 reporte";
+    const conf = radar ? `El radar lo confirma: ${x.prob ? `granizo ${x.prob} %` : `${x.dbz} dBZ`} cerca`
+                       : "Sin confirmar por radar";
+    return L.marker([x.lat, x.lon], { icon: L.divIcon({ className: "", html: pin.outerHTML, iconSize: [30, 30], iconAnchor: [15, 15] }),
+      keyboard: true, title: "Reporte de granizo" })
+      .bindPopup(`<b>Granizo ${TAMANO[x.tam] || ""}</b><br>${haceTexto(x.hace_min)} · ${quien}<br>${conf}.<br><small>Reporte de usuarios, no oficial.</small>`,
+                 { className: "popup-reporte", maxWidth: 240, autoPanPaddingTopLeft: [12, 90] });
+  })).addTo(mapa);
+  const n = reportes.length;
+  est.replaceChildren(icono("users"), `${n} ${n === 1 ? "reporte" : "reportes"} de usuarios en 3 h · no oficiales`);
+}
+
+const dlgReporte = $("reportar");
+let reportarDesde = null;
+function pintarBotonReporte(d) {
+  reportarDesde = d.reportar_desde || null;
+  const nota = $("notaReportar");
+  $("btnReportar").disabled = !!reportarDesde;
+  nota.textContent = reportarDesde
+    ? `Vas a poder reportar desde el ${cuandoTexto(reportarDesde)} (24 h después de activar las alertas, para evitar reportes falsos).`
+    : "";
+}
+$("btnReportar").onclick = () => {
+  if (!actual || reportarDesde) return;
+  $("formReporte").reset(); $("msgReporte").textContent = ""; $("btnEnviarReporte").disabled = false;
+  $("dondeLugar").textContent = "En " + actual.nombre;
+  dlgReporte.showModal();
+};
+$("cerrarReportar").onclick = () => dlgReporte.close();
+dlgReporte.addEventListener("click", e => { if (e.target === dlgReporte) dlgReporte.close(); });
+function posicionActual() {
+  return new Promise((ok, mal) => {
+    if (!navigator.geolocation) return mal(new Error("Este dispositivo no permite usar la ubicación."));
+    navigator.geolocation.getCurrentPosition((p) => ok({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      () => mal(new Error("No pude obtener tu ubicación. Elegí \"En mi lugar\".")), { enableHighAccuracy: true, timeout: 10000 });
+  });
+}
+$("formReporte").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = new FormData($("formReporte")), m = $("msgReporte");
+  if (!f.get("tam")) { m.className = "msg error"; m.textContent = "Elegí el tamaño del granizo."; return; }
+  const cuerpo = { codigo: actual.id, tam: f.get("tam"), cuando: f.get("cuando") };
+  $("btnEnviarReporte").disabled = true; m.className = "msg"; m.textContent = "Comparando con el radar…";
+  try {
+    if (f.get("donde") === "gps") Object.assign(cuerpo, await posicionActual());
+    const r = await fetch("/api/reportes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || "No se pudo enviar el reporte.");
+    m.className = "msg ok"; m.replaceChildren(icono(d.conf === "radar" ? "badge-check" : "circle-dashed", "s"), " ", d.mensaje);
+    cargarReportes();
+  } catch (err) { m.className = "msg error"; m.textContent = err.message; $("btnEnviarReporte").disabled = false; }
+};
 
 function destino(lat, lon, km, rumbo) {
   const R = 6371, d = km / R, b = rumbo * Math.PI / 180, p1 = lat * Math.PI / 180, l1 = lon * Math.PI / 180;
@@ -417,6 +505,7 @@ function pintarActivo(d) {
   const canales = [d.push ? "notificaciones en el dispositivo donde las activaste" : "", d.ntfy ? "app ntfy" : ""].filter(Boolean);
   $("tCanal").textContent = canales.length ? canales.join(" y ").replace(/^./, c => c.toUpperCase()) + "." : "—";
   $("codigoTexto").textContent = d.id;
+  pintarBotonReporte(d);
 }
 
 async function cargarSuscripcion(id, silencioso) {

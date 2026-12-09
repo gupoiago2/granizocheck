@@ -153,3 +153,12 @@ línea "Lugar cambiado"; el estado de alerta arranca de cero en el lugar nuevo. 
 
 Solo Lucide, con su nombre vigente. El sprite de `public/index.html` se genera con
 `herramientas/iconos_lucide.py` a partir de `lucide-static` (ver el encabezado del script).
+
+## Reportes de granizo de usuarios (rama claude/reportes-usuarios, sin publicar)
+- `POST /api/reportes` {codigo, tam: arveja|uva|nuez, cuando: ahora|30min|1h|3h|anoche|24h, lat?, lon?}. Solo suscripciones con 24 h o más, a menos de 10 km de su lugar.
+- Se compara con el radar a esa hora (`reportes.verificar_radar`): ventanas cortas con imágenes sueltas (hasta 8), largas con el acumulado del día. Con >= 45 dBZ o probabilidad de granizo a menos de 10 km se muestra enseguida ("radar"); si no, queda "sin confirmar" y se muestra solo con otro reporte de otro código y otra conexión a menos de 5 km y 60 min. Nunca se descarta.
+- Límites: 1 reporte cada 30 min por código, 3 por hora por conexión, 150 por día en total (`REPORTES_POR_IP_HORA`, `REPORTES_TOPE_DIARIO`).
+- Redis: `granizo:reportes:recientes` (24 h, para el mapa), `granizo:reportes:archivo` (60 días, para calibrar, rota con el resto del archivo), `granizo:reportes:reputacion` (reportes que coincidieron con la afectación de la DACC al cerrar el día). Coordenadas redondeadas a ~1 km; IP y código guardados como hash. ~250 B por reporte.
+- `GET /api/reportes`: últimas 3 h, cacheado 60 s en la CDN para no gastar comandos de Upstash.
+- Capa "Granizo de ayer" (`granizo_ayer` en /api/radar): último acumulado del día operativo anterior.
+- Los reportes no disparan alertas.

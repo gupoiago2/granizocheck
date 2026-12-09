@@ -12,7 +12,7 @@ from pathlib import Path
 
 ICONOS = """bell-ring check chevron-down chevron-up circle-alert circle-question-mark clock clock-alert
 cloud-hail cloud-lightning cloud-sun copy external-link history info key-round layers locate-fixed
-map-pin pencil search smartphone timer trash-2 x zap""".split()
+map-pin pencil search smartphone timer trash-2 x zap megaphone users badge-check circle-dashed send""".split()
 
 carpeta = Path(sys.argv[1])
 version = re.search(r"lucide-static v([\d.]+)", (carpeta / "x.svg").read_text()).group(1)

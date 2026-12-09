@@ -69,7 +69,7 @@
   .capa-btn { display:flex; align-items:center; gap:8px;
               height:44px; padding:0 14px; border:1px solid var(--linea); border-radius:999px; background:#fff; font-size:15px; font-weight:600;
               box-shadow:0 2px 10px rgba(23,32,42,.10); }
-  .menu-capas { width:min(320px, 100%);
+  .menu-capas { width:min(320px, 100%); overflow-y:auto; overscroll-behavior:contain;
                 padding:6px; background:#fff; border:1px solid var(--linea); border-radius:14px; box-shadow:0 10px 28px rgba(23,32,42,.18); }
   .menu-capas button { width:100%; display:flex; align-items:flex-start; gap:10px; padding:10px; border:0; border-radius:10px; background:none; text-align:left; }
   .menu-capas button:hover { background:var(--hueco); }
@@ -158,7 +158,8 @@
   .primario:disabled { opacity:.5; cursor:default; }
   .secundario { min-height:var(--alto); display:inline-flex; align-items:center; justify-content:center; gap:8px; padding:0 16px;
                 border:1px solid var(--linea); border-radius:var(--r); background:#fff; font-weight:600; font-size:15px; }
-  .secundario:hover { background:var(--hueco); }
+  .secundario:hover:not(:disabled) { background:var(--hueco); }
+  .secundario:disabled { opacity:.5; cursor:default; }
   .secundario.azul { background:var(--acento); border-color:var(--acento); color:#fff; }
   .secundario.azul:hover { background:var(--acento-osc); }
   .acciones { display:flex; gap:8px; margin-top:14px; }
@@ -166,6 +167,29 @@
   .peligro { display:inline-flex; align-items:center; gap:6px; margin-top:14px; padding:8px 0; border:0; background:none; color:var(--error); font-weight:600; font-size:15px; }
   .enlace { display:inline-flex; align-items:center; gap:6px; padding:8px 0; border:0; background:none; color:var(--acento); font-weight:600; font-size:15px; }
 
+  .reportar { margin-top:12px; }
+  .reportar .secundario { width:100%; }
+  dialog fieldset { border:0; padding:0; margin:16px 0 0; }
+  dialog legend { font-weight:700; font-size:15px; padding:0; margin-bottom:2px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+  .chips label { margin:0; font-weight:400; }
+  .chips input { position:absolute; opacity:0; pointer-events:none; }
+  .chips span { display:inline-flex; align-items:center; min-height:44px; padding:0 14px; border:1px solid var(--linea); border-radius:999px; font-size:15px; cursor:pointer; }
+  .chips input:checked + span { border-color:var(--acento); background:var(--acento-claro); box-shadow:inset 0 0 0 1px var(--acento); font-weight:600; }
+  .chips input:focus-visible + span { outline:2px solid var(--acento); outline-offset:2px; }
+  @media (max-width: 899px) {   /* en el celular el menú sube como hoja desde abajo: el mapa es bajo y no entra */
+    .menu-capas { position:fixed; z-index:3000; left:12px; right:12px; bottom:12px; width:auto; max-height:75vh; }
+  }
+  .popup-reporte .leaflet-popup-content { font-size:14px; line-height:1.45; margin:10px 14px; }
+  .popup-reporte small { color:var(--suave); }
+  .menu-capas .separador { height:1px; background:var(--linea); margin:4px 0; }
+  .pin-reporte { width:30px; height:30px; display:grid; place-items:center; border-radius:50%; background:#fff; color:var(--acento);
+                 border:2px solid var(--acento); box-shadow:0 1px 4px rgba(0,0,0,.3); }
+  .pin-reporte.sin { border-style:dashed; color:#5b6572; border-color:#5b6572; }
+  .pin-reporte .ic { width:16px; height:16px; }
+  #estadoReportes { display:flex; align-items:center; gap:6px; font-size:12px; margin:3px 0 0; line-height:1.35; color:var(--suave); }
+  #estadoReportes[hidden] { display:none; }
+  #estadoReportes .ic { width:14px; height:14px; flex:none; }
   .msg { margin-top:12px; font-size:15px; }
   .msg:empty { display:none; }
   .msg.error { color:var(--error); } .msg.ok { color:var(--ok); }
@@ -257,6 +281,11 @@
 <symbol id="i-trash-2" viewBox="0 0 24 24"><path d="M10 11v6" /><path d="M14 11v6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M3 6h18" /><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>
 <symbol id="i-zap" viewBox="0 0 24 24"><path d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z" /></symbol>
+<symbol id="i-megaphone" viewBox="0 0 24 24"><path d="M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" /><path d="M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14" /><path d="M8 6v8" /></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><path d="M16 3.128a4 4 0 0 1 0 7.744" /><path d="M22 21v-2a4 4 0 0 0-3-3.87" /><circle cx="9" cy="7" r="4" /></symbol>
+<symbol id="i-badge-check" viewBox="0 0 24 24"><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76" /><path d="m16 9-5.5 5.5L8 12" /></symbol>
+<symbol id="i-circle-dashed" viewBox="0 0 24 24"><path d="M10.1 2.182a10 10 0 0 1 3.8 0" /><path d="M13.9 21.818a10 10 0 0 1-3.8 0" /><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7" /><path d="M2.182 13.9a10 10 0 0 1 0-3.8" /><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69" /><path d="M21.818 10.1a10 10 0 0 1 0 3.8" /><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69" /><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7" /></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z" /><path d="M20.7 3.3 9.34 14.66" /></symbol>
 </svg>
 <!-- iconos:fin -->
 <div class="app">
@@ -286,6 +315,11 @@
         <span><b>Granizo probable</b><small>Estimación de la DACC ahora. Las zonas son chicas: las marcamos con un círculo.</small></span></button>
       <button type="button" role="menuitemradio" data-capa="dia" aria-checked="false"><svg class="ic marca-sel"><use href="#i-check"/></svg>
         <span><b>Granizo de hoy</b><small>Historial desde las 8:00, no es en vivo.</small></span></button>
+      <button type="button" role="menuitemradio" data-capa="ayer" aria-checked="false"><svg class="ic marca-sel"><use href="#i-check"/></svg>
+        <span><b>Granizo de ayer</b><small>Acumulado del día anterior, no es en vivo.</small></span></button>
+      <div class="separador" role="separator"></div>
+      <button type="button" role="menuitemcheckbox" id="capaReportes" aria-checked="true"><svg class="ic marca-sel"><use href="#i-check"/></svg>
+        <span><b>Reportes de usuarios</b><small>Últimas 3 horas. No son datos oficiales.</small></span></button>
     </div>
     <button type="button" id="btnCapas" class="capa-btn" aria-haspopup="true" aria-expanded="false" aria-controls="menuCapas">
       <svg class="ic s"><use href="#i-layers"/></svg><span id="nombreCapa">Lluvia y tormentas</span><svg class="ic s"><use href="#i-chevron-down"/></svg>
@@ -294,6 +328,7 @@
       <div id="grupos" class="grupos" aria-hidden="true"></div>
       <div id="escala" class="numeros" aria-hidden="true"></div>
       <p id="estadoCapa" hidden></p>
+      <p id="estadoReportes" hidden></p>
       <p id="horaRadar" aria-live="polite">Cargando el radar…</p>
     </div>
     </div>
@@ -361,6 +396,10 @@
 
           <!-- Suscripción activa -->
           <div id="detalle" hidden>
+            <div class="bloque reportar">
+              <button type="button" id="btnReportar" class="secundario"><svg class="ic s"><use href="#i-megaphone"/></svg>¿Está cayendo granizo? Reportalo</button>
+              <p class="nota" id="notaReportar"></p>
+            </div>
             <div class="bloque"><h3><svg class="ic s"><use href="#i-history"/></svg>Historial</h3>
               <ul class="historial" id="historial"></ul></div>
             <button type="button" class="enlace" id="btnAvisos" hidden><svg class="ic s"><use href="#i-bell-ring"/></svg>Ver los avisos que llegaron a este dispositivo</button>
@@ -393,6 +432,39 @@
     <ul id="avisosPrevios" class="historial"></ul>
   </div>
 </dialog>
+<dialog id="reportar" aria-labelledby="reportarTitulo">
+  <div class="cuerpo-d">
+    <button type="button" class="cerrar" id="cerrarReportar" aria-label="Cerrar" title="Cerrar"><svg class="ic"><use href="#i-x"/></svg></button>
+    <h2 tabindex="-1" autofocus id="reportarTitulo">Reportar granizo</h2>
+    <p class="nota" style="margin:0">Tu reporte ayuda a otras personas y a mejorar las alertas. Lo comparamos con el radar a la hora que nos digas.</p>
+    <form id="formReporte">
+      <fieldset><legend>¿De qué tamaño?</legend>
+        <label class="opcion"><input type="radio" name="tam" value="arveja"><span class="t"><b>Chico</b><small>Como una arveja</small></span></label>
+        <label class="opcion"><input type="radio" name="tam" value="uva"><span class="t"><b>Mediano</b><small>Como una uva</small></span></label>
+        <label class="opcion"><input type="radio" name="tam" value="nuez"><span class="t"><b>Grande</b><small>Como una nuez o más</small></span></label>
+      </fieldset>
+      <fieldset><legend>¿Cuándo?</legend>
+        <div class="chips">
+          <label><input type="radio" name="cuando" value="ahora" checked><span>Ahora</span></label>
+          <label><input type="radio" name="cuando" value="30min"><span>Hace 30 min</span></label>
+          <label><input type="radio" name="cuando" value="1h"><span>Hace 1 hora</span></label>
+          <label><input type="radio" name="cuando" value="3h"><span>Hace 3 horas</span></label>
+          <label><input type="radio" name="cuando" value="anoche"><span>Anoche</span></label>
+          <label><input type="radio" name="cuando" value="24h"><span>Últimas 24 h</span></label>
+        </div>
+      </fieldset>
+      <fieldset><legend>¿Dónde?</legend>
+        <div class="chips">
+          <label><input type="radio" name="donde" value="lugar" checked><span id="dondeLugar">En mi lugar</span></label>
+          <label><input type="radio" name="donde" value="gps"><span>Donde estoy ahora</span></label>
+        </div>
+        <p class="nota">Hasta 10 km de tu lugar. Guardamos la ubicación redondeada a 1 km.</p>
+      </fieldset>
+      <button type="submit" id="btnEnviarReporte" class="primario"><svg class="ic"><use href="#i-send"/></svg>Enviar reporte</button>
+      <div class="msg" id="msgReporte" aria-live="polite"></div>
+    </form>
+  </div>
+</dialog>
 <dialog id="ayuda" aria-labelledby="ayudaTitulo">
   <div class="cuerpo-d">
     <button type="button" class="cerrar" id="cerrarAyuda" aria-label="Cerrar" title="Cerrar"><svg class="ic"><use href="#i-x"/></svg></button>
@@ -417,6 +489,8 @@
       <li><svg class="ic verde"><use href="#i-cloud-sun"/></svg><span><b>Fin de alerta</b>: 45 minutos sin núcleos fuertes.</span></li>
     </ul>
     <p>No se repite el mismo aviso: solo cuando la situación empeora o como recordatorio cada 90 minutos.</p>
+    <h3>Reportar granizo</h3>
+    <p>Si te cae granizo, tocá <b>Reportalo</b> en la tarjeta de tu lugar. Elegís el tamaño y cuándo, nada más. Lo comparamos con el radar a esa hora: si el radar vio una tormenta fuerte cerca, aparece enseguida en el mapa; si no, aparece como <b>sin confirmar por radar</b> cuando otra persona reporta lo mismo cerca. Se puede reportar desde las 24 horas de activar las alertas, a menos de 10 km de tu lugar.</p>
     <h3>Tu lugar, cuando ya está activo</h3>
     <p>La tarjeta muestra el estado y el último aviso. Tocala para ver el historial, editar el lugar o el nombre (se mantienen tus notificaciones) o darte de baja. Lo recordamos en este dispositivo.</p>
     <p class="nota">Es una prueba de concepto: no reemplaza los avisos oficiales. El extremo sur de Mendoza (sur de Malargüe) todavía no tiene cobertura de radar.</p>
