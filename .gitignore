@@ -5,3 +5,4 @@ estado/
 .env*
 *.png
 !public/*.png
+!terreno.png
