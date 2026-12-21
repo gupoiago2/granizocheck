@@ -668,6 +668,7 @@ def check():
                    "en_camino": sum(1 for u in resumen["ubicaciones"] if u.get("llegada_min")),
                    "celdas_seguidas": resumen.get("celdas_seguidas"), "rayos_region": resumen.get("rayos"),
                    "distritos_afectados_dacc": resumen.get("afectacion_dacc"),
+                   "alertas_sospechosas": len(resumen.get("sospechosas", [])),
                    "sin_cambios": resumen["sin_cambios"], "error": resumen["error"]}
         db.set(alm.CLAVE_RESUMEN, json.dumps(publico))
         hoy = _ntfy_hoy(db)

@@ -57,6 +57,11 @@ BASE_WEB = "https://www2.contingencias.mendoza.gov.ar/radar/web"
 URL_GIF = "https://www2.contingencias.mendoza.gov.ar/radar/latest.gif"
 URL_RAYOS = "https://www2.contingencias.mendoza.gov.ar/rayos/rayos.json"   # GLM, últimos ~5 min
 
+# Grilla de trabajo: 500x700 (~1 km/px). Desde el 14/12/2026 la DACC publica los PNG
+# en 1000x1400 (0,5 km/px); se reducen a esta grilla tomando el máximo de cada bloque, así
+# los ecos fijos, los mínimos de píxeles y las distancias siguen valiendo.
+ANCHO, ALTO = 500, 700
+
 # Píxeles (x, y) del PNG con 48+ dBZ en 30 % o más de las imágenes sin tormenta
 # (07 y 08/12/2026, 02 a 12 h de Argentina): ecos fijos de terreno. Se borran con
 # un margen de 1 px antes de analizar.
@@ -115,6 +120,9 @@ CONFIG_POR_DEFECTO = {
     "anticipar_repetir_min": 45, "imagen_previa_min": 6,
     # Rayos (GLM)
     "rayos_radio_km": 15, "rayos_nivel1": 8,
+    "rayos_nivel2": 5,              # rayos a <= rayos_radio_km que confirman un nivel 2 por dBZ
+    "filtrar_terreno": True,        # máscara de terreno y eco quieto cuando no hay rayos
+    "alerta_sospechosa_h": 6,       # alerta seguida sin rayos ni granizo -> aviso a administración
     "ntfy_max_por_ciclo": 50, "envios_en_paralelo": 8,
     "imagen_vieja_min": 20,
     "fallos_para_avisar": 6,        # consultas fallidas seguidas -> "monitor sin datos"
@@ -282,24 +290,49 @@ def _get(sesion, url, cfg) -> requests.Response:
     raise RuntimeError(f"{url}: {ultimo}")
 
 
+def a_grilla_base(arr: np.ndarray) -> np.ndarray | None:
+    """Lleva una capa de valores a 500x700 tomando el máximo de cada bloque (1000x1400 -> 2x2).
+    None si el tamaño no es múltiplo exacto de la grilla (no se puede georreferenciar)."""
+    alto, ancho = arr.shape
+    if (alto, ancho) == (ALTO, ANCHO):
+        return arr
+    fy, fx = alto // ALTO, ancho // ANCHO
+    if fy < 1 or fx < 1 or (alto, ancho) != (ALTO * fy, ANCHO * fx):
+        return None
+    return arr.reshape(ALTO, fy, ANCHO, fx).max(axis=(1, 3))
+
+
+def valores_png(contenido: bytes, paleta, tolerancia: float) -> np.ndarray | None:
+    """Valores (dBZ o %) de un PNG de la DACC, ya en la grilla de 500x700."""
+    pix = np.asarray(Image.open(io.BytesIO(contenido)).convert("RGBA"))
+    return a_grilla_base(valores_por_color(pix, paleta, tolerancia))
+
+
+def imagen_de_valores(dbz: np.ndarray) -> Image.Image:
+    rgba = np.zeros((*dbz.shape, 4), np.uint8)
+    for d, c in PALETA_DBZ_PNG:
+        rgba[dbz == d] = (*c, 255)
+    return Image.fromarray(rgba, "RGBA")
+
+
 def capas_desde_png(dbz_png: bytes, granizo_png: bytes | None, hora, cfg, fuente) -> Capas:
-    img = Image.open(io.BytesIO(dbz_png)).convert("RGBA")
-    dbz = valores_por_color(np.asarray(img), PALETA_DBZ_PNG, cfg["tolerancia_color"])
+    dbz = valores_png(dbz_png, PALETA_DBZ_PNG, cfg["tolerancia_color"])
+    if dbz is None:
+        raise ValueError("Tamaño de imagen del radar desconocido")
     gran = None
     if granizo_png:
-        g = Image.open(io.BytesIO(granizo_png)).convert("RGBA")
-        if g.size == img.size:
-            gran = valores_por_color(np.asarray(g), PALETA_GRANIZO, cfg["tolerancia_color"])
+        gran = valores_png(granizo_png, PALETA_GRANIZO, cfg["tolerancia_color"])
     firma = hashlib.sha256(dbz_png + (granizo_png or b"")).hexdigest()[:16]
-    return Capas(dbz, gran, hora, fuente, img, firma)
+    return Capas(dbz, gran, hora, fuente, imagen_de_valores(dbz), firma)
 
 
 def zonas_granizo(granizo_png: bytes, cfg: dict, minimo_px: int = 1) -> list[dict]:
     """Agrupa los píxeles con probabilidad de granizo en zonas para marcarlas en el mapa
     (en la imagen suelen ser pocos píxeles y a simple vista no se ven)."""
     from scipy import ndimage
-    g = valores_por_color(np.asarray(Image.open(io.BytesIO(granizo_png)).convert("RGBA")),
-                          PALETA_GRANIZO, cfg.get("tolerancia_color", 30))
+    g = valores_png(granizo_png, PALETA_GRANIZO, cfg.get("tolerancia_color", 30))
+    if g is None:
+        return []
     etiquetas, n = ndimage.label(ndimage.binary_dilation(g > 0, iterations=3))
     zonas = []
     for i in range(1, n + 1):
@@ -327,11 +360,8 @@ def capas_desde_gif(contenido: bytes, cfg) -> Capas:
     dentro = (gx >= 0) & (gx < gif.shape[1]) & (gy >= 0) & (gy < gif.shape[0])
     dbz = np.zeros((700, 500), np.int16)
     dbz[dentro] = dbz_gif[gy[dentro], gx[dentro]]
-    rgba = np.zeros((700, 500, 4), np.uint8)
-    for d, c in PALETA_DBZ_PNG:
-        rgba[dbz == d] = (*c, 255)
     firma = hashlib.sha256(contenido).hexdigest()[:16]
-    return Capas(dbz, None, None, "latest.gif, respaldo", Image.fromarray(rgba, "RGBA"), firma)
+    return Capas(dbz, None, None, "latest.gif, respaldo", imagen_de_valores(dbz), firma)
 
 
 def descargar(cfg) -> Capas:
@@ -445,7 +475,8 @@ def zona_vigilancia(v: Vigia, cfg: dict, alto: int = 700, ancho: int = 500):
     return zona, (x0, y0, x1, y1), (vx, vy), cerca
 
 
-def _nucleos(mapa: np.ndarray, umbral: int, minimo: int, capa: str, v: Vigia, origen) -> list[Nucleo]:
+def _nucleos(mapa: np.ndarray, umbral: int, minimo: int, capa: str, v: Vigia, origen,
+             tam: tuple[int, int] = (ALTO, ANCHO)) -> list[Nucleo]:
     etiquetas, n = ndimage.label(mapa >= umbral, structure=np.ones((3, 3), bool))
     salida = []
     for i in range(1, n + 1):
@@ -454,7 +485,7 @@ def _nucleos(mapa: np.ndarray, umbral: int, minimo: int, capa: str, v: Vigia, or
             continue  # ruido o eco fijo pequeño
         mejor = None
         for x, y in zip(xs, ys):
-            lat, lon = px_a_latlon(x + origen[0] + 0.5, y + origen[1] + 0.5)
+            lat, lon = px_a_latlon(x + origen[0] + 0.5, y + origen[1] + 0.5, tam[1], tam[0])
             d = distancia_km(v.lat, v.lon, lat, lon)
             if mejor is None or d < mejor[0]:
                 mejor = (d, lat, lon)
@@ -465,11 +496,52 @@ def _nucleos(mapa: np.ndarray, umbral: int, minimo: int, capa: str, v: Vigia, or
     return salida
 
 
+_TERRENO: np.ndarray | None = None
+
+
+def mascara_terreno() -> np.ndarray:
+    """Zona donde el radar suele mostrar eco de terreno (Andes y precordillera), en 500x700.
+    Hecha con las imágenes del 19 al 21/12/2026 (una cada 6 min, sin tormentas): píxeles con
+    40+ dBZ en el 4 % o más, más 1 km de margen, solo las manchas grandes pegadas a la
+    montaña o con un eco fijo fuerte (15 %+); las manchitas débiles del llano no.
+    Si falta el archivo, no se enmascara nada."""
+    global _TERRENO
+    if _TERRENO is None:
+        try:
+            m = np.asarray(Image.open(AQUI / "terreno.png").convert("L")) > 127
+            _TERRENO = m if m.shape == (ALTO, ANCHO) else np.zeros((ALTO, ANCHO), bool)
+        except FileNotFoundError:
+            _TERRENO = np.zeros((ALTO, ANCHO), bool)
+    return _TERRENO
+
+
+def _eco_quieto(nc: Nucleo, previa: list[Nucleo]) -> bool:
+    """El mismo núcleo, en los mismos píxeles, que en la imagen previa: eco de terreno."""
+    for p in previa:
+        if all(abs(a - b) <= 1 for a, b in zip(nc.caja, p.caja)) and \
+                abs(nc.pixeles - p.pixeles) <= max(2, 0.3 * p.pixeles):
+            return True
+    return False
+
+
 def analizar(capas: Capas, v: Vigia, cfg: dict) -> Resultado:
     alto, ancho = capas.dbz.shape
     zona, (x0, y0, x1, y1), _, cerca = zona_vigilancia(v, cfg, alto, ancho)
     res = Resultado(nivel=0, caja_zona=(x0, y0, x1, y1))
-    dbz = np.where(zona, capas.dbz[y0:y1, x0:x1], 0)
+    if capas.rayos:
+        alcance = cfg["radio_km"] + cfg["margen_aguas_arriba_km"]
+        for la, lo in capas.rayos:
+            d = distancia_km(v.lat, v.lon, la, lo)
+            res.rayos_zona += d <= alcance
+            res.rayos_cerca += d <= cfg["rayos_radio_km"]
+    # Eco de terreno: sobre la cordillera y la precordillera el radar muestra a veces manchas
+    # fijas de 45-65 dBZ (la DACC no siempre las filtra). Ahí la reflectividad solo cuenta si
+    # hay rayos en la zona; la probabilidad de granizo de la DACC se mira siempre.
+    # Sin dato de rayos (GLM caído) no se filtra nada: mejor un aviso de más que uno de menos.
+    sin_rayos = capas.rayos is not None and res.rayos_zona == 0
+    terreno = cfg.get("filtrar_terreno", True) and sin_rayos
+    fuera = zona & ~mascara_terreno()[y0:y1, x0:x1] if terreno and (alto, ancho) == (ALTO, ANCHO) else zona
+    dbz = np.where(fuera, capas.dbz[y0:y1, x0:x1], 0)
     res.dbz_max = int(dbz.max()) if dbz.size else 0
     # El nivel 2 (granizo probable) solo cuenta dentro del círculo cercano. Lo que
     # está en la cuña lejana avisa como nivel 1. Calibrado con 12 granizadas
@@ -479,15 +551,30 @@ def analizar(capas: Capas, v: Vigia, cfg: dict) -> Resultado:
         (2, dbz_cerca, cfg["nivel2_dbz"], cfg["min_px_dbz_nivel2"], "dbz"),
         (1, dbz, cfg["nivel1_dbz"], cfg["min_px_dbz_nivel1"], "dbz"),
     ]
+    gran_cerca_max = 0
     if capas.granizo is not None:
         gran = np.where(zona, capas.granizo[y0:y1, x0:x1], 0)
         res.granizo_max = int(gran.max()) if gran.size else 0
+        gran_cerca = np.where(cerca, gran, 0)
+        gran_cerca_max = int(gran_cerca.max()) if gran_cerca.size else 0
         criterios += [
-            (2, np.where(cerca, gran, 0), cfg["nivel2_granizo"], cfg["min_px_granizo"], "granizo"),
+            (2, gran_cerca, cfg["nivel2_granizo"], cfg["min_px_granizo"], "granizo"),
             (1, gran, cfg["nivel1_granizo"], cfg["min_px_granizo"], "granizo"),
         ]
+    # Para el filtro de eco quieto: núcleos de la imagen previa (~6 min antes) con el mismo criterio
+    previa = capas.previa if (terreno and capas.previa is not None
+                              and capas.previa.dbz.shape == capas.dbz.shape) else None
     for nivel, mapa, umbral, minimo, capa in criterios:
-        encontrados = _nucleos(mapa, umbral, minimo, capa, v, (x0, y0))
+        encontrados = _nucleos(mapa, umbral, minimo, capa, v, (x0, y0), (alto, ancho))
+        if capa == "dbz" and previa is not None and encontrados:
+            mp = np.where(fuera, previa.dbz[y0:y1, x0:x1], 0)
+            if nivel == 2:
+                mp = np.where(cerca, mp, 0)
+            antes = _nucleos(mp, umbral, minimo, capa, v, (x0, y0), (alto, ancho))
+            quietos = [nc for nc in encontrados if _eco_quieto(nc, antes)]
+            if quietos:
+                log.info("[%s] %d núcleo(s) quietos sin rayos: eco de terreno, no cuentan.", v.nombre, len(quietos))
+            encontrados = [nc for nc in encontrados if nc not in quietos]
         if encontrados:
             res.nivel = max(res.nivel, nivel)
             if any(nc.distancia_km <= cfg["radio_km"] for nc in encontrados):
@@ -495,14 +582,8 @@ def analizar(capas: Capas, v: Vigia, cfg: dict) -> Resultado:
             for nc in encontrados:   # el mismo núcleo no se lista en nivel 1 y 2
                 if not any(o.capa == nc.capa and _solapa(o.caja, nc.caja) for o in res.nucleos):
                     res.nucleos.append(nc)
-    if capas.rayos:
-        alcance = cfg["radio_km"] + cfg["margen_aguas_arriba_km"]
-        for la, lo in capas.rayos:
-            d = distancia_km(v.lat, v.lon, la, lo)
-            res.rayos_zona += d <= alcance
-            res.rayos_cerca += d <= cfg["rayos_radio_km"]
-        if res.nivel == 0 and res.rayos_cerca >= cfg["rayos_nivel1"]:
-            res.nivel = 1           # tormenta eléctrica encima aunque el radar no marque núcleo
+    if res.nivel == 0 and res.rayos_cerca >= cfg["rayos_nivel1"]:
+        res.nivel = 1           # tormenta eléctrica encima aunque el radar no marque núcleo
     if capas.afectacion and v.departamento:
         for a in capas.afectacion:
             if not _mismo_lugar(a.get("departamento"), v.departamento):
@@ -514,6 +595,13 @@ def analizar(capas: Capas, v: Vigia, cfg: dict) -> Resultado:
             # La DACC estima granizo en el distrito de la ubicación
             res.nivel = 2 if res.nivel >= 1 else max(res.nivel, 1)
             res.cerca = True
+    # Nivel 2 ("granizo probable") necesita algo más que reflectividad: probabilidad de granizo
+    # de la DACC cerca, rayos cerca o afectación DACC en el distrito. Con solo dBZ, nivel 1.
+    # (AlertaClima, 153 alarmas contestadas: sin rayos 0 de 88 tuvieron granizo.)
+    # Sin dato de rayos se mantiene el criterio anterior.
+    if res.nivel == 2 and capas.rayos is not None and not (gran_cerca_max >= cfg["nivel2_granizo"]
+                               or res.rayos_cerca >= cfg["rayos_nivel2"] or res.afectacion_exacta):
+        res.nivel = 1
     res.nucleos.sort(key=lambda n: (n.capa != "granizo", n.distancia_km))
     return res
 
@@ -557,6 +645,7 @@ class Celda:
 
 def celdas(capas: Capas, cfg: dict) -> list[Celda]:
     etiquetas, n = ndimage.label(capas.dbz >= cfg["nivel1_dbz"], structure=np.ones((3, 3), bool))
+    terreno = mascara_terreno() if cfg.get("filtrar_terreno", True) and capas.dbz.shape == (ALTO, ANCHO) else None
     salida = []
     for i, sl in enumerate(ndimage.find_objects(etiquetas), start=1):
         m = etiquetas[sl] == i
@@ -567,6 +656,10 @@ def celdas(capas: Capas, cfg: dict) -> list[Celda]:
         cy, cx = ys.mean() + sl[0].start + 0.5, xs.mean() + sl[1].start + 0.5
         lat, lon = px_a_latlon(cx, cy, capas.dbz.shape[1], capas.dbz.shape[0])
         gmax = int(capas.granizo[sl][m].max()) if capas.granizo is not None else 0
+        if terreno is not None and capas.rayos is not None and gmax == 0 and terreno[sl][m].mean() >= 0.5:
+            radio = math.sqrt(px / math.pi) + 10
+            if not any(distancia_km(lat, lon, la, lo) <= radio for la, lo in capas.rayos or []):
+                continue        # eco de terreno sin rayos: no es una tormenta que se mueva
         salida.append(Celda(lat, lon, math.sqrt(px / math.pi), int(capas.dbz[sl][m].max()), gmax))
     return salida
 
@@ -919,6 +1012,8 @@ def enviar_push(v: Vigia | None, titulo, cuerpo, prioridad: int) -> bool:
 # ---------------------------------------------------------------------------
 ESTADO_VIGIA = {"nivel_activo": 0, "ultima_alerta": None, "ultimo_eco": None, "ultimo_nivel": 0,
                 "ultima_anticipada": None, "historial": []}
+# Para detectar alertas que no terminan nunca y no tienen ni rayos ni granizo (eco de terreno,
+# cambio en las imágenes de la DACC): campos opcionales "alerta_desde", "senal", "sospecha".
 MAX_HISTORIAL = 30
 ESTADO_GLOBAL = {"ultima_firma": None, "fallos_seguidos": 0, "aviso_ciego_enviado": False,
                  "aviso_viejo_enviado": False, "vigias": {}}
@@ -1050,7 +1145,16 @@ def procesar(cfg: dict, vigias: list[Vigia], estado: dict, obtener, sin_enviar: 
                  v.nombre, nivel, res.nivel, res.dbz_max, res.granizo_max, len(res.nucleos), res.rayos_zona)
         if res.nivel > 0:
             ev["ultimo_eco"] = ahora.isoformat()
+            if res.rayos_zona or res.granizo_max or res.afectacion_exacta:
+                ev["senal"] = True
         ev["ultimo_nivel"] = res.nivel
+        if ev["nivel_activo"] > 0 and ev.get("alerta_desde") and not ev.get("senal") \
+                and _min_desde(ev["alerta_desde"], ahora) >= cfg["alerta_sospechosa_h"] * 60:
+            resumen.setdefault("sospechosas", []).append(v.clave)
+            if not ev.get("sospecha"):
+                ev["sospecha"] = True
+                log.error("[%s] %s h en alerta sin rayos ni granizo: posible eco de terreno o cambio "
+                          "en el radar. Revisar.", v.nombre, cfg["alerta_sospechosa_h"])
         accion = decidir(nivel, ev, cfg, ahora)
         pronostico = anticipar(v, seguidas, cfg) if seguidas else None
         eta = pronostico[1] if pronostico else None
@@ -1067,6 +1171,10 @@ def procesar(cfg: dict, vigias: list[Vigia], estado: dict, obtener, sin_enviar: 
             tags = "rotating_light,ice_cube" if nivel == 2 else "warning,cloud_with_lightning_and_rain"
 
             def hecho(ev=ev, nivel=nivel, res=res):
+                if not ev["nivel_activo"]:
+                    ev["alerta_desde"] = ahora.isoformat()
+                    ev["senal"] = bool(res.rayos_zona or res.granizo_max or res.afectacion_exacta)
+                    ev.pop("sospecha", None)
                 ev["nivel_activo"], ev["ultima_alerta"] = nivel, ahora.isoformat()
                 anotar(ev, ahora, "alerta", nivel=nivel, dbz_max=res.dbz_max, granizo_max=res.granizo_max,
                        rayos=res.rayos_zona, afectacion_dacc=bool(res.afectacion_exacta))
@@ -1074,6 +1182,8 @@ def procesar(cfg: dict, vigias: list[Vigia], estado: dict, obtener, sin_enviar: 
         elif accion == "fin":
             def hecho(ev=ev):
                 ev["nivel_activo"] = 0
+                for k in ("alerta_desde", "senal", "sospecha"):
+                    ev.pop(k, None)
                 anotar(ev, ahora, "fin")
             envios.append(Envio(v, f"🟢 Fin de alerta – {v.nombre}",
                                 f"Sin núcleos fuertes en la zona hace {cfg['aviso_fin_tras_min']} min.",

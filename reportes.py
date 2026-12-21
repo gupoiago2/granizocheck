@@ -14,13 +14,11 @@ Reglas (acordadas el 9/12/2026):
 """
 from __future__ import annotations
 
-import io
 import json
 import math
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
-from PIL import Image
 
 import monitor_granizo as mg
 
@@ -89,8 +87,8 @@ def _maximos(dbz_png: bytes | None, granizo_png: bytes | None, mascara, cfg) -> 
     for contenido, paleta, es_dbz in ((dbz_png, mg.PALETA_DBZ_PNG, True), (granizo_png, mg.PALETA_GRANIZO, False)):
         if not contenido:
             continue
-        arr = mg.valores_por_color(np.asarray(Image.open(io.BytesIO(contenido)).convert("RGBA")), paleta, tol)
-        if arr.shape != mascara.shape:
+        arr = mg.valores_png(contenido, paleta, tol)      # 1000x1400 -> 500x700
+        if arr is None or arr.shape != mascara.shape:
             continue
         for x, y in mg.ECOS_FIJOS:
             arr[max(0, y - 1):y + 2, max(0, x - 1):x + 2] = 0
