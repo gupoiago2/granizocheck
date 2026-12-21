@@ -324,6 +324,7 @@ async function elegir(lat, lon, etiqueta) {
   if (!enMendoza) { mostrarUbic("Ese punto no está en la provincia de Mendoza. Elegí otro.", true); return; }
   punto = { lat: +lat.toFixed(5), lon: +lon.toFixed(5) };
   ponerMarcador(lat, lon);
+  centrarVisible(lat, lon);
   mostrarUbic(nombreLugar || "Punto elegido", `${punto.lat.toFixed(3)} · ${punto.lon.toFixed(3)}`);
   if (modo === "nuevo") $("nombre").focus({ preventScroll: true });
 }
@@ -435,12 +436,110 @@ async function suscripcionPush() {
 let modo = "nuevo", actual = null, abierta = true;
 
 function abrirTarjeta(abrir) {
+  // En el celular la tarjeta siempre está abierta: lo que se abre o se cierra es la hoja
+  if (esMovil()) { ponerHoja(abrir ? "media" : "baja"); abrir = true; }
   abierta = abrir;
   $("cuerpo").hidden = !abrir;
   $("cabeza").setAttribute("aria-expanded", abrir);
   $("flecha").replaceChildren(icono(abrir ? "chevron-up" : "chevron-down"));
 }
-$("cabeza").onclick = () => { if (modo === "activo") abrirTarjeta(!abierta); };
+$("cabeza").onclick = () => {
+  if (hojaArrastrada) return;
+  if (esMovil()) ponerHoja(hoja === "baja" ? "media" : "baja");
+  else if (modo === "activo") abrirTarjeta(!abierta);
+};
+
+// --- Hoja deslizable (solo celular) --------------------------------------------------
+// Baja: solo la cabeza de la tarjeta (y el último aviso). Media: mitad de pantalla. Alta: casi toda.
+const movil = window.matchMedia("(max-width: 899px)");
+const esMovil = () => movil.matches;
+let hoja = "media", hojaArrastrada = false;
+const raiz = document.documentElement, appEl = document.querySelector(".app"), hojaEl = $("hoja");
+
+function alturasHoja() {
+  const alto = window.innerHeight, techo = alto - 64;
+  // La baja se mide sobre el contenido: hasta la cabeza de la tarjeta (lugar y estado) y, si hay
+  // una alerta vigente, también el resumen con el último aviso
+  const c = $("contenidoHoja"), scroll = c.scrollTop; c.scrollTop = 0;
+  const tope = hojaEl.getBoundingClientRect().top;
+  const conAlerta = /alerta-/.test($("tarjeta").className);
+  const ultimo = conAlerta && !$("tResumen").hidden ? $("tResumen") : $("cabeza");
+  const baja = Math.round(ultimo.getBoundingClientRect().bottom - tope + 14);
+  c.scrollTop = scroll;
+  return { baja: Math.min(Math.max(baja, 96), techo), media: Math.round(alto * 0.52), alta: techo };
+}
+function altoHoja(px) {
+  raiz.style.setProperty("--hoja", px + "px");
+  appEl.classList.toggle("hoja-alta", px > window.innerHeight * 0.62);
+}
+function ponerHoja(estado) {
+  if (!esMovil()) return;
+  hoja = estado;
+  const a = alturasHoja();
+  altoHoja(a[estado]);
+  hojaEl.classList.toggle("baja", estado === "baja");
+  $("asa").setAttribute("aria-expanded", estado !== "baja");
+  $("flecha").replaceChildren(icono(estado === "baja" ? "chevron-up" : "chevron-down"));
+  if (estado === "baja") $("contenidoHoja").scrollTop = 0;
+}
+// Centra el punto en la parte del mapa que no tapa la hoja
+function centrarVisible(lat, lon, zoom) {
+  if (!esMovil()) { if (zoom) mapa.setView([lat, lon], zoom); return; }
+  // Abajo tapan la hoja, la escala y el botón de capas; arriba, el buscador
+  const z = zoom || mapa.getZoom(), px = parseFloat(getComputedStyle(raiz).getPropertyValue("--hoja")) || 0;
+  const pie = appEl.classList.contains("hoja-alta") ? 0 : document.querySelector(".pie-mapa").offsetHeight + 12;
+  const p = mapa.project([lat, lon], z).add([0, (px + pie - 70) / 2]);
+  mapa.setView(mapa.unproject(p, z), z);
+}
+
+(function arrastreHoja() {
+  let y0 = null, h0 = 0, ultY = 0, ultT = 0, vel = 0;
+  const empezar = (e) => {
+    if (!esMovil() || (e.button !== undefined && e.button !== 0)) return;
+    y0 = e.clientY; h0 = hojaEl.getBoundingClientRect().height; ultY = e.clientY; ultT = e.timeStamp; vel = 0;
+    hojaArrastrada = false;
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const mover = (e) => {
+    if (y0 === null) return;
+    const dy = e.clientY - y0;
+    if (!hojaArrastrada && Math.abs(dy) < 6) return;
+    if (!hojaArrastrada) { hojaArrastrada = true; appEl.classList.add("arrastrando"); hojaEl.classList.remove("baja"); }
+    const a = alturasHoja();
+    altoHoja(Math.max(a.baja - 30, Math.min(a.alta, h0 - dy)));
+    const dt = e.timeStamp - ultT; if (dt > 0) vel = (e.clientY - ultY) / dt;   // px/ms, + hacia abajo
+    ultY = e.clientY; ultT = e.timeStamp;
+  };
+  const soltar = () => {
+    if (y0 === null) return;
+    y0 = null;
+    if (!hojaArrastrada) return;
+    appEl.classList.remove("arrastrando");
+    const a = alturasHoja(), h = hojaEl.getBoundingClientRect().height;
+    const orden = ["baja", "media", "alta"];
+    let destino;
+    if (vel < -0.5) destino = orden.find(k => a[k] > h + 10) || "alta";                 // gesto rápido hacia arriba
+    else if (vel > 0.5) destino = [...orden].reverse().find(k => a[k] < h - 10) || "baja"; // gesto rápido hacia abajo
+    else destino = orden.reduce((m, k) => Math.abs(a[k] - h) < Math.abs(a[m] - h) ? k : m, "baja");
+    ponerHoja(destino);
+    setTimeout(() => { hojaArrastrada = false; }, 0);   // que el click de la cabeza no se dispare al soltar
+  };
+  for (const zona of [$("asa"), $("cabeza")]) {
+    zona.addEventListener("pointerdown", empezar);
+    zona.addEventListener("pointermove", mover);
+    zona.addEventListener("pointerup", soltar);
+    zona.addEventListener("pointercancel", soltar);
+  }
+  $("asa").onclick = () => { if (!hojaArrastrada) ponerHoja(hoja === "baja" ? "media" : "baja"); };
+  movil.addEventListener("change", () => { if (esMovil()) ponerHoja(hoja); else { raiz.style.removeProperty("--hoja"); appEl.classList.remove("hoja-alta"); abrirTarjeta(modo !== "activo"); } });
+  window.addEventListener("resize", () => { if (esMovil() && !hojaArrastrada) ponerHoja(hoja); });
+})();
+
+function avisoFlotante(texto) {
+  const a = $("avisoFlotante"); if (!esMovil()) return;
+  a.textContent = texto; a.hidden = false;
+  clearTimeout(avisoFlotante.t); avisoFlotante.t = setTimeout(() => { a.hidden = true; }, 6000);
+}
 
 function ponerModo(m) {
   modo = m;
@@ -454,8 +553,8 @@ function ponerModo(m) {
   if (!nuevo) { $("bloqueCodigo").hidden = true; $("btnTengoCodigo").setAttribute("aria-expanded", false); }
   $("notaEdicion").hidden = !editando;
   $("accionesEdicion").hidden = !editando;
-  $("cabeza").disabled = !activo;
-  $("flecha").hidden = !activo;
+  $("cabeza").disabled = !activo && !esMovil();
+  $("flecha").hidden = !activo && !esMovil();
   $("msg").textContent = "";
   if (nuevo) {
     $("tarjeta").className = "tarjeta";
@@ -514,6 +613,7 @@ function pintarActivo(d) {
   $("tCanal").textContent = canales.length ? canales.join(" y ").replace(/^./, c => c.toUpperCase()) + "." : "—";
   $("codigoTexto").textContent = d.id;
   pintarBotonReporte(d);
+  if (esMovil() && hoja === "baja") ponerHoja("baja");   // la altura baja cambia si empieza o termina una alerta
 }
 
 async function cargarSuscripcion(id, silencioso) {
@@ -533,7 +633,7 @@ async function cargarSuscripcion(id, silencioso) {
     const primera = modo !== "activo";
     ponerModo("activo"); pintarActivo(d);
     if (primera && !silencioso) abrirTarjeta(false);
-    if (cfg && primera) { ponerMarcador(d.lat, d.lon); mapa.setView([d.lat, d.lon], 10); }
+    if (cfg && primera) { ponerMarcador(d.lat, d.lon); centrarVisible(d.lat, d.lon, 10); }
   }
   return true;
 }
@@ -558,6 +658,7 @@ $("btnSuscribir").onclick = async () => {
     guardarMiLugar({ id: d.id, nombre: cuerpo.nombre, lat: cuerpo.lat, lon: cuerpo.lon });
     await cargarSuscripcion(d.id, true);
     abrirTarjeta(!!d.ntfy_topic);     // con ntfy queda abierta para mostrar el tema
+    if (!d.ntfy_topic) avisoFlotante(d.push_confirmado ? "Alertas activadas. Te mandamos una notificación de prueba." : "Alertas activadas en este dispositivo.");
     const aviso = $("msgBaja"); aviso.className = "msg ok"; aviso.textContent = "";
     if (d.push) aviso.append(d.push_confirmado ? "Listo: te mandamos una notificación de prueba. " : "Listo: los avisos van a llegar a este dispositivo. ");
     if (d.ntfy_topic) {
