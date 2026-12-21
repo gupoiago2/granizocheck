@@ -112,8 +112,14 @@ def test_nivel2_por_reflectividad():
     a = lienzo()
     mancha(a, punto_a(5, 0), 4, DBZ[51])
     mancha(a, punto_a(5, 0), 2, DBZ[60])
-    r = mg.analizar(capas(a), vigia(), cfg())
-    assert r.nivel == 2 and r.dbz_max == 60
+    c = capas(a)
+    c.rayos = []                                      # hay dato de rayos y no hay ninguno
+    r = mg.analizar(c, vigia(), cfg())
+    assert r.nivel == 1 and r.dbz_max == 60          # solo dBZ: no alcanza para "granizo probable"
+    c.rayos = [(LAT, LON)] * 5                        # con rayos cerca, sí
+    assert mg.analizar(c, vigia(), cfg()).nivel == 2
+    c.rayos = None                                    # sin dato de rayos: criterio anterior
+    assert mg.analizar(c, vigia(), cfg()).nivel == 2
 
 
 def test_nivel2_por_probabilidad_de_granizo():
@@ -145,8 +151,9 @@ def test_respaldo_gif_detecta_nucleo():
     gif[60:600, 565:590] = (255, 253, 1)          # números amarillos del eje
     buf = io.BytesIO()
     Image.fromarray(gif).save(buf, "GIF")
-    r = mg.analizar(mg.capas_desde_gif(buf.getvalue(), cfg()), vigia(), cfg())
-    assert r.nivel == 2
+    c = mg.capas_desde_gif(buf.getvalue(), cfg())
+    c.rayos = [(LAT, LON)] * 5
+    assert mg.analizar(c, vigia(), cfg()).nivel == 2
 
 
 # --- cooldown y ciclo completo ----------------------------------------------
@@ -170,6 +177,7 @@ def test_procesar_no_repite_y_olvida_bajas(monkeypatch):
     mancha(a, punto_a(3, 0), 3, DBZ[60])
     c = capas(a)
     c.previa = capas(a)
+    c.rayos = [(LAT, LON)] * 5
     estado = {}
     mg.procesar(cfg(), [vigia()], estado, lambda: c)
     assert len(enviados) == 1 and enviados[0][0] == "granizo-prueba-123"
@@ -234,6 +242,7 @@ def test_check_exige_clave(cliente, monkeypatch):
     def con_previa(c):
         x = capas(a)
         x.previa = capas(a)
+        x.rayos = [(LAT, LON)] * 5
         return x
     monkeypatch.setattr(mg, "descargar", con_previa)
     r = cliente.get("/api/check", headers={"Authorization": "Bearer secreto-de-prueba"})
@@ -322,7 +331,9 @@ def test_nivel2_solo_cerca_y_cuna_avisa_nivel1():
     assert mg.analizar(capas(a), vigia(), cfg()).nivel == 1
     b = lienzo()
     mancha(b, punto_a(8, 240), 3, DBZ[60])             # dentro de los 15 km
-    r = mg.analizar(capas(b), vigia(), cfg())
+    c = capas(b)
+    c.rayos = [(LAT, LON)] * 5
+    r = mg.analizar(c, vigia(), cfg())
     assert r.nivel == 2 and r.cerca
 
 
@@ -350,6 +361,7 @@ def test_persistencia_espera_segunda_imagen(monkeypatch):
     assert enviados == []                              # un solo cuadro: espera
     c2 = capas(a)
     c2.previa = capas(a)
+    c2.rayos = [mg.px_a_latlon(*punto_a(35, 240))]     # con rayos: no es eco de terreno
     mg.procesar(cfg(), [vigia()], estado, lambda: c2, forzar=True)
     assert len(enviados) == 1
 
@@ -420,6 +432,7 @@ def test_historial_por_suscripcion(cliente, monkeypatch):
     def con_previa(c):
         x = capas(a)
         x.previa = capas(a)
+        x.rayos = [(LAT, LON)] * 5
         return x
     monkeypatch.setattr(mg, "descargar", con_previa)
     cliente.get("/api/check", headers={"Authorization": "Bearer secreto-de-prueba"})
@@ -626,6 +639,7 @@ def test_historial_fuera_del_estado_y_migracion(cliente, monkeypatch, tmp_path):
     def con_previa(c):
         x = capas(a)
         x.previa = capas(a)
+        x.rayos = [(LAT, LON)] * 5
         return x
     monkeypatch.setattr(mg, "descargar", con_previa)
     cliente.get("/api/check", headers={"Authorization": "Bearer secreto-de-prueba"})
@@ -690,6 +704,7 @@ def test_aviso_que_no_sale_se_reintenta(monkeypatch):
     mancha(a, punto_a(3, 0), 3, DBZ[60])
     c = capas(a)
     c.previa = capas(a)
+    c.rayos = [(LAT, LON)] * 5
     estado = {}
     mg.procesar(cfg(), [vigia()], estado, lambda: c)
     assert estado["vigias"][vigia().clave]["nivel_activo"] == 0             # falló: no se marca
@@ -961,3 +976,80 @@ def test_interruptor_de_reportes(cliente, monkeypatch):
     assert cliente.post("/api/reportes", json={"codigo": sid, "tam": "uva", "cuando": "ahora"}).status_code == 201
     aplicacion._cache_reportes["t"] = 0
     assert cliente.get("/api/reportes").get_json()["activo"] is True
+
+
+# --- imágenes 1000x1400, eco de terreno y alertas sospechosas (21/12/2026) -----------
+def test_imagen_de_doble_resolucion_se_lleva_a_500x700():
+    a = lienzo()
+    mancha(a, punto_a(5, 0), 3, DBZ[60])
+    grande = np.asarray(Image.fromarray(a, "RGBA").resize((1000, 1400), Image.NEAREST))
+    c = mg.capas_desde_png(png(grande), None, None, cfg(), "prueba")
+    assert c.dbz.shape == (700, 500) and c.imagen.size == (500, 700)
+    c.rayos = []
+    r = mg.analizar(c, vigia(), cfg())
+    assert r.nivel == 1 and r.nucleos[0].distancia_km < 8   # distancia real, no ~350 km
+    x, y = mg.ECOS_FIJOS[0]
+    b = np.zeros((1400, 1000, 4), np.uint8)
+    b[2 * y:2 * y + 2, 2 * x:2 * x + 2] = (*DBZ[60], 255)
+    c = mg.capas_desde_png(png(b), None, None, cfg(), "prueba")
+    mg.borrar_ecos_fijos(c)
+    assert c.dbz.max() == 0                                   # el eco fijo cae donde se borra
+
+
+def test_eco_de_terreno_sin_rayos_no_avisa():
+    m = mg.mascara_terreno()
+    assert m.shape == (700, 500) and m.any()
+    # un punto con todo su círculo de 3 px dentro de la máscara
+    from scipy import ndimage
+    adentro = ndimage.binary_erosion(m, iterations=4)
+    ys, xs = np.nonzero(adentro)
+    i = len(xs) // 2
+    la, lo = mg.px_a_latlon(xs[i] + 0.5, ys[i] + 0.5)
+    v = mg.Vigia("Cerro", la, lo)
+    a = lienzo()
+    mancha(a, (xs[i], ys[i]), 3, DBZ[60])
+    c = capas(a)
+    c.rayos = []
+    assert mg.analizar(c, v, cfg()).nivel == 0
+    c.rayos = [(la, lo)] * 5                                  # con rayos, el eco cuenta
+    assert mg.analizar(c, v, cfg()).nivel == 2
+    c.rayos = None                                            # sin dato de rayos no se filtra
+    assert mg.analizar(c, v, cfg()).nivel == 2
+
+
+def test_eco_quieto_sin_rayos_no_avisa():
+    a = lienzo()
+    mancha(a, punto_a(5, 0), 3, DBZ[60])
+    c = capas(a)
+    c.rayos = []
+    c.previa = capas(a)                                       # mismos píxeles 6 min antes
+    assert mg.analizar(c, vigia(), cfg()).nivel == 0
+    b = lienzo()
+    mancha(b, punto_a(9, 0), 3, DBZ[60])                      # 4 km más lejos: se movió
+    c.previa = capas(b)
+    assert mg.analizar(c, vigia(), cfg()).nivel == 1
+
+
+def test_nivel2_con_probabilidad_de_granizo_sin_rayos():
+    a, g = lienzo(), lienzo()
+    mancha(a, punto_a(5, 0), 3, DBZ[60])
+    mancha(g, punto_a(5, 0), 2, GRAN[90])
+    assert mg.analizar(capas(a, g), vigia(), cfg()).nivel == 2
+
+
+def test_alerta_sin_rayos_ni_granizo_por_horas_es_sospechosa(monkeypatch):
+    monkeypatch.setattr(mg, "enviar_ntfy", lambda *a, **k: True)
+    a = lienzo()
+    mancha(a, punto_a(5, 0), 3, DBZ[60])
+    b = lienzo()
+    mancha(b, punto_a(9, 0), 3, DBZ[60])
+    c = capas(a)
+    c.previa = capas(b)
+    c.rayos = []
+    estado = {}
+    mg.procesar(cfg(), [vigia()], estado, lambda: c)
+    ev = estado["vigias"][vigia().clave]
+    assert ev["nivel_activo"] == 1 and ev["senal"] is False
+    ev["alerta_desde"] = (datetime.now(timezone.utc) - timedelta(hours=7)).isoformat()
+    r = mg.procesar(cfg(), [vigia()], estado, lambda: c, forzar=True)
+    assert r["sospechosas"] == [vigia().clave] and estado["vigias"][vigia().clave]["sospecha"]

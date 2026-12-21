@@ -20,5 +20,8 @@
   "anticipar_hasta_min": 60,
   "anticipar_repetir_min": 45,
   "rayos_radio_km": 15,
-  "rayos_nivel1": 8
+  "rayos_nivel1": 8,
+  "rayos_nivel2": 5,
+  "filtrar_terreno": true,
+  "alerta_sospechosa_h": 6
 }
