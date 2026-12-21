@@ -236,6 +236,34 @@
   .aviso-detalle { white-space:pre-line; font-size:15px; line-height:1.5; margin:8px 0 0; }
   .aviso-hora { color:var(--suave); font-size:13px; margin:4px 0 0; }
 
+
+  /* Celular: mapa a pantalla completa y el panel como hoja que se arrastra desde abajo.
+     Tres alturas: baja (solo la cabeza de la tarjeta), media y alta. La altura visible está en --hoja. */
+  .asa { display:none; }
+  .aviso-flotante { display:none; }
+  @media (max-width: 899px) {
+    :root { --hoja:50dvh; }
+    .app { height:100dvh; min-height:0; overflow:hidden; }
+    .zona-mapa { flex:1; height:auto; min-height:0; }
+    .lateral { position:fixed; z-index:1500; left:0; right:0; bottom:0; height:var(--hoja); max-height:calc(100dvh - 64px);
+               background:var(--fondo); border-radius:18px 18px 0 0; box-shadow:0 -6px 24px rgba(23,32,42,.18);
+               overflow:hidden; transition:height .28s cubic-bezier(.2,.8,.2,1); }
+    .app.arrastrando .lateral, .app.arrastrando .pie-mapa { transition:none; }
+    .asa { display:flex; justify-content:center; align-items:center; width:100%; height:26px; padding:0; border:0; background:none;
+           touch-action:none; cursor:grab; flex:none; }
+    .asa span { width:40px; height:5px; border-radius:3px; background:#b9c0c8; }
+    .contenido-hoja { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
+    .lateral.baja .contenido-hoja { overflow:hidden; }
+    .panel { padding-top:2px; }
+    .cabeza { touch-action:none; }
+    .pie-mapa { bottom:calc(var(--hoja) + 12px); transition:bottom .28s cubic-bezier(.2,.8,.2,1); }
+    .app.hoja-alta .pie-mapa { visibility:hidden; }
+    .leaflet-bottom { bottom:var(--hoja); }
+    .aviso-flotante { display:block; position:fixed; z-index:1600; left:12px; right:12px; bottom:calc(var(--hoja) + 12px);
+                      padding:12px 14px; border-radius:12px; background:var(--tinta); color:#fff; font-size:15px;
+                      box-shadow:0 6px 18px rgba(0,0,0,.2); }
+    .aviso-flotante[hidden] { display:none; }
+  }
   @media (min-width: 900px) {
     .app { display:grid; grid-template-columns:420px 1fr; grid-template-rows:auto 1fr; height:100dvh; }
     header { grid-column:1; border-right:1px solid var(--linea); }
@@ -334,7 +362,9 @@
     </div>
   </div>
 
-  <div class="lateral">
+  <div class="lateral" id="hoja">
+    <button type="button" class="asa" id="asa" aria-label="Agrandar o achicar el panel" aria-controls="contenidoHoja"><span></span></button>
+    <div class="contenido-hoja" id="contenidoHoja">
     <div class="panel">
       <p class="intro" id="intro">Buscá tu casa, finca o campo, o tocá el mapa. Te avisamos cuando una tormenta fuerte o con granizo se acerque.</p>
 
@@ -416,7 +446,9 @@
     </div>
     <p class="pie">Datos del radar: Dirección de Agricultura y Contingencias Climáticas de Mendoza. Búsqueda: © OpenStreetMap / Nominatim.
       Prueba de concepto: no reemplaza los avisos oficiales.</p>
+    </div>
   </div>
+  <div class="aviso-flotante" id="avisoFlotante" role="status" hidden></div>
 </div>
 
 <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
